@@ -2,34 +2,38 @@
 
 The state of this repo for whoever works on it next, human or agent. Rewrite this file at the end of every working session; do not append a diary. Keep it under one screen.
 
-Last updated: 2026-11-28 (repo folder generated from wave-blueprints)
+Last updated: 2026-11-29 (M0 bootstrap session)
 
 ## Status
 
-Current milestone: M0 bootstrap, not started.
-Default branch is green: no code yet.
+Current milestone: M0 bootstrap, done on branch `m0-bootstrap`; M2 (this repo's next milestone) waits for the contracts' M1.
+Default branch is green: `main` holds only the project documents; `m0-bootstrap` passes lint, typecheck, 7 tests and build locally, and the built server answered `/health` and an unknown route correctly over HTTP.
 
 ## Done in the last session
 
-- Folder created with documents: README, AGENTS, PRD, project plan, spec, architecture, decisions, standards, issue and PR templates, ignore and editor settings.
+- `docs/API.md` expanded: data sources, configuration, routes, tables, jobs, contract calls, milestone per item.
+- Config loading, `/health`, error format, graceful shutdown; Dockerfile, compose, `.env.example`; CI; README, ARCHITECTURE, DECISIONS, CHANGELOG, LICENSE, CODE_OF_CONDUCT.
 
 ## In progress
 
-- Nothing.
+- Nothing. `m0-bootstrap` is ready to push and open as a pull request into `main` (merge commit, not squash).
 
 ## Next step
 
-Build milestone M0 for this repo: follow `docs/standards/04-repo-bootstrap.md` to add the project skeleton, toolchain pins, `.github/workflows/ci.yml` (with every action pinned to a full commit SHA), `CODE_OF_CONDUCT.md`, `LICENSE` and a working quick start in `README.md`, so that the local checks in `AGENTS.md` run and pass on an empty skeleton.
+Wait for cropvane-contracts M1 (deployed `index` and `policy` on testnet), then start M2 here: generate the contract bindings into `src/stellar/bindings/`, add the PostgreSQL migrations from `docs/API.md`, then the Open-Meteo client with recorded-response tests, one batch at a time.
 
 ## Open questions
 
-- Licence: the standards default to Apache-2.0; the organization owner confirms before M0 adds `LICENSE`.
-- Security contact for `SECURITY.md` (organization owner).
+- Missing days from a data source: block submission until filled, or submit after a cutoff and mark the season incomplete? Decide at M2 and record it in `docs/DECISIONS.md`.
+- Which hosting runs the two oracle instances (each needs its own key and database).
 
 ## Things that will bite you
 
-- Nothing yet.
+- The container image was not built locally (Docker Desktop was not running); CI's `container image` job builds and starts it.
+- npm 11 blocks dependency install scripts by default and warns about esbuild; tsx and vitest still work because esbuild ships a prebuilt platform package.
+- Rate limiting (`@fastify/rate-limit`) is required by the security checklist for public routes; add it in M2 together with the first public data route.
 
 ## Do not change without asking
 
+- The error codes in `docs/API.md` once a version is tagged.
 - The repo and organization names (checked as free on 2026-11-28).
