@@ -1,12 +1,98 @@
 # cropvane-oracle-adapter specification
 
-The public surface of this repo. Change this file first, in its own commit, then the code, then the tests. Never renumber an error code or change an event's fields after a version is tagged.
+The public surface of this service: configuration, HTTP routes, database tables, jobs and the contract calls it makes. Change this file first, in its own commit, then the code, then the tests. The **M** column says which milestone implements each part.
 
-Seeded from the CropVane project plan on 2026-11-28. Milestone M0 expands it with the exact types, storage keys and error codes; later milestones keep it in step with the code.
+## What the service does
 
-## Off-chain: `cropvane-oracle-adapter`
+One running instance is one oracle. It:
 
-- Fetches daily rainfall for each active region from a configurable public weather data source, aggregates it per season, and submits signed readings to `index` from its own oracle key.
-- Two adapters with different data sources run as separate oracles, so the quorum is meaningful.
-- A settlement keeper job calls `settle` for every policy whose season has ended and whose index is final.
-- Stores fetched raw data and submitted readings in Postgres for audit. Exposes `GET /readings/:region/:period` with the raw inputs.
+1. Fetches daily rainfall for every configured region from one public data source and stores the raw values.
+2. After a season ends, sums the season's rainfall for each (region, period) and submits it to the `index` contract, signed with its own oracle key.
+3. Runs the settlement keeper: calls `policy.settle` for every policy whose season has ended and whose index is final.
+4. Serves the raw inputs behind every submission, so anyone can check a reading.
+
+Two instances with different data sources and different keys make the index quorum meaningful.
+
+## Data sources
+
+| `DATA_SOURCE` | Provider | Daily rainfall field | Key needed |
+| --- | --- | --- | --- |
+| `open-meteo` | Open-Meteo historical weather API (`archive-api.open-meteo.com/v1/archive`) | `daily.precipitation_sum` (mm) | no |
+| `nasa-power` | NASA POWER daily point API (`power.larc.nasa.gov/api/temporal/daily/point`) | `PRECTOTCORR` (mm/day) | no |
+
+Values are converted to tenths of a millimetre (`rainfall_mm_x10`, rounded to the nearest integer), the unit of the `index` contract. A day the source reports as missing is stored as missing and blocks submission for that season until it is filled or the season is marked incomplete (M2 decides the rule; record it in `docs/DECISIONS.md`).
+
+## Configuration
+
+Read once at start from environment variables and validated; the service refuses to start with a clear message naming each invalid variable.
+
+| Variable | Required | Meaning | M |
+| --- | --- | --- | --- |
+| `STELLAR_NETWORK` | yes | `testnet` or `mainnet` | M0 |
+| `STELLAR_RPC_URL` | yes | Stellar RPC endpoint (https) | M0 |
+| `STELLAR_NETWORK_PASSPHRASE` | yes | network passphrase | M0 |
+| `PORT` | no, default 8080 | HTTP port | M0 |
+| `LOG_LEVEL` | no, default `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace` | M0 |
+| `INDEX_CONTRACT_ID` | yes from M2 | `index` contract id (C...) | M2 |
+| `POLICY_CONTRACT_ID` | yes from M2 | `policy` contract id (C...) | M2 |
+| `DATABASE_URL` | yes from M2 | PostgreSQL connection string | M2 |
+| `DATA_SOURCE` | yes from M2 | `open-meteo` or `nasa-power` | M2 |
+| `ORACLE_SECRET_KEY` | yes from M2 | the oracle account's secret key (S...); never logged | M2 |
+| `REGIONS_FILE` | no, default `config/regions.json` | regions and seasons to cover | M2 |
+
+`config/regions.json`:
+
+```json
+{
+  "regions": [
+    { "id": "KE_MACHAK", "name": "Machakos, Kenya", "lat": -1.52, "lon": 37.26 }
+  ],
+  "seasons": [
+    { "region": "KE_MACHAK", "period": 202601, "start": "2026-03-01", "end": "2026-05-31" }
+  ]
+}
+```
+
+`id` must be a valid Soroban `Symbol` (letters, digits and `_`, at most 32 characters) because it is the `region` argument of the contract. `period` matches the product's `period`.
+
+## HTTP routes
+
+All responses are JSON. Errors are `{ "error": { "code": "<CODE>", "message": "<text>" } }` with these codes: `INVALID_PARAMS` (400), `NOT_FOUND` (404), `RATE_LIMITED` (429), `INTERNAL` (500). Every route declares its request and response schema.
+
+| Route | Returns | M |
+| --- | --- | --- |
+| `GET /health` | `{ status: "ok", version, network }` | M0 |
+| `GET /regions` | configured regions and seasons | M2 |
+| `GET /readings/:region/:period` | `{ region, period, source, days: [{ date, rainfall_mm_x10 }], total_mm_x10, submission: { tx_hash, observed_at, status } \| null }` | M2 |
+| `GET /submissions?status=` | recent submissions with their transaction hashes, paginated (cursor, max 100) | M2 |
+
+## Database (PostgreSQL, from M2)
+
+| Table | Columns | Key |
+| --- | --- | --- |
+| `rainfall_daily` | `region`, `date`, `source`, `rainfall_mm_x10` (nullable for missing), `fetched_at` | (`region`, `date`, `source`) |
+| `submissions` | `region`, `period`, `rainfall_mm_x10`, `observed_at`, `tx_hash`, `status` (`pending`, `confirmed`, `failed`), `error`, `created_at` | (`region`, `period`) |
+| `settlements` | `policy_id`, `tx_hash`, `status`, `error`, `created_at` | `policy_id` |
+| `cursor` | `name`, `ledger` | `name` |
+
+Migrations live in `migrations/` and run with `npm run migrate`.
+
+## Jobs (from M2)
+
+| Job | Schedule | What it does |
+| --- | --- | --- |
+| fetch | daily | fetch the previous days' rainfall for every region with an open or recently ended season; idempotent upserts |
+| submit | hourly | for each season that ended and has no confirmed submission: sum the days, call `index.submit_reading(oracle, region, period, total, observed_at)`, record the transaction |
+| keeper | hourly | find unsettled policies whose season ended and whose index is final (from `policy_bought` and `reading_finalized` events), call `policy.settle(policy_id)` |
+
+Every job is safe to run twice: submissions are keyed by (region, period) and the contract rejects duplicates with `DuplicateReading`, which the job records as already submitted.
+
+## Contract calls
+
+| Call | Contract | Signed by |
+| --- | --- | --- |
+| `submit_reading` | `index` | this instance's oracle key |
+| `settle` | `policy` | this instance's oracle key (any account may settle) |
+| `finalized`, `readings` | `index` | read-only simulation |
+
+Contract bindings are generated with `stellar contract bindings typescript` from the deployed contracts and committed under `src/stellar/bindings/`.
