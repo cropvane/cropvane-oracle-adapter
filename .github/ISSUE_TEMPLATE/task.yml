@@ -1,0 +1,55 @@
+name: Task
+description: A scoped piece of work with acceptance criteria
+title: "<type>(<scope>): <short description>"
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences on what changes and why it matters to users.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where the change goes
+      description: Exact editable files, and reference-only files.
+      value: |
+        - Editable:
+        - Reference only:
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What needs to be done
+      value: |
+        1.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Testable statements, one per line, including the test that proves the change.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: How to test
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: complexity
+    attributes:
+      label: Complexity
+      options:
+        - "100: focused change in one file"
+        - "150: feature slice across two or three files"
+        - "200: complete feature or hard bug"
+    validations:
+      required: true
