@@ -2,6 +2,24 @@
 
 Architecture and product decisions for this repo, newest first. Add an entry whenever a choice is made that the PRD, SPEC or standards do not already settle. Never edit an old entry; if a decision changes, add a new entry that supersedes it.
 
+## 2026-12-02: A season with a missing day is never submitted
+
+- Status: accepted
+- Context: `docs/API.md` left open what to do when a data source reports a day as missing: wait for it, or submit after a cutoff and mark the season incomplete.
+- Options: wait until every day has a value; after a cutoff, treat missing days as 0 mm; after a cutoff, scale the total up to the full season.
+- Decision: wait. The submit job skips a season until a later fetch fills every day, and `GET /readings` shows `complete: false` meanwhile.
+- Reason: counting a missing day as 0 mm pushes the total towards the drought trigger, and scaling invents rain. Either way, a data gap could decide a payout. Waiting costs only time, and the other oracle's reading still counts.
+- Consequences: a day that a source never fills holds that oracle's submission forever. The index then needs the other oracles to reach its quorum, or an operator steps in. Both public sources usually fill days within a week.
+
+## 2026-12-02: The keeper finds policies by id, not from events
+
+- Status: accepted
+- Context: The first draft of `docs/API.md` found policies from `policy_bought` events. Stellar RPC keeps events for only about seven days.
+- Options: read events and store every policy in a table; read policies by id with `get_policy`, since ids are sequential from 1.
+- Decision: read by id, keeping one cursor, `keeper_first_open_policy`, in the `cursor` table, whose column becomes `value`.
+- Reason: a keeper that was down for more than a week would never learn of policies bought meanwhile. Reading by id cannot miss one, and needs no extra table.
+- Consequences: each run simulates one `get_policy` per open policy. That is fine at testnet scale; a future indexer can replace it.
+
 ## 2026-11-29: Open-Meteo and NASA POWER as the two rainfall sources
 
 - Status: accepted
