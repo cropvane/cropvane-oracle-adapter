@@ -4,6 +4,7 @@ import {
   type Fetch,
   SourceError,
   fetchDailyRainfall,
+  fetchNasaPower,
   fetchOpenMeteo,
   toMmX10,
 } from "../src/sources.js";
@@ -14,6 +15,7 @@ const machakos = { id: "KE_MACHAK", name: "Machakos, Kenya", lat: -1.52, lon: 37
 const recorded = (name: string): unknown =>
   JSON.parse(readFileSync(`test/fixtures/${name}`, "utf8"));
 const openMeteo = recorded("open-meteo-ke-machak-2025-mam.json");
+const nasaPower = recorded("nasa-power-ke-machak-2025-mam.json");
 
 /** A fetch that records the URLs it was asked for and answers with `body`. */
 function fakeFetch(body: unknown, status = 200): Fetch & { urls: string[] } {
@@ -96,12 +98,61 @@ describe("fetchOpenMeteo", () => {
   });
 });
 
+describe("fetchNasaPower", () => {
+  it("asks for corrected precipitation over the season", async () => {
+    const fetchImpl = fakeFetch(nasaPower);
+    await fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fetchImpl);
+
+    const url = new URL(fetchImpl.urls[0] ?? "");
+    expect(url.origin + url.pathname).toBe("https://power.larc.nasa.gov/api/temporal/daily/point");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      parameters: "PRECTOTCORR",
+      community: "AG",
+      latitude: "-1.52",
+      longitude: "37.26",
+      start: "20250301",
+      end: "20250531",
+      format: "JSON",
+    });
+  });
+
+  it("returns every day of the recorded season in tenths of a mm", async () => {
+    const days = await fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fakeFetch(nasaPower));
+
+    expect(days).toHaveLength(92);
+    expect(days[0]).toEqual({ date: "2025-03-01", rainfall_mm_x10: 1 });
+    expect(days.at(-1)?.date).toBe("2025-05-31");
+    // About 245.7 mm: the two sources differ, which is why the index takes a median.
+    expect(total(days)).toBe(2460);
+  });
+
+  it("maps the fill value to a missing day and sorts by date", async () => {
+    const body = {
+      header: { fill_value: -999 },
+      properties: { parameter: { PRECTOTCORR: { "20250302": -999, "20250301": 2.26 } } },
+    };
+    const days = await fetchNasaPower(machakos, "2025-03-01", "2025-03-02", fakeFetch(body));
+    expect(days).toEqual([
+      { date: "2025-03-01", rainfall_mm_x10: 23 },
+      { date: "2025-03-02", rainfall_mm_x10: null },
+    ]);
+  });
+
+  it("rejects an HTTP error and an unexpected body", async () => {
+    await expect(
+      fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fakeFetch({}, 429)),
+    ).rejects.toThrow(new SourceError("nasa-power", "HTTP 429"));
+    await expect(
+      fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fakeFetch({ properties: {} })),
+    ).rejects.toThrow(SourceError);
+  });
+});
+
 describe("fetchDailyRainfall", () => {
   it("dispatches on the configured source", async () => {
     const om = await fetchDailyRainfall("open-meteo", machakos, "2025-03-01", "2025-05-31", fakeFetch(openMeteo));
+    const np = await fetchDailyRainfall("nasa-power", machakos, "2025-03-01", "2025-05-31", fakeFetch(nasaPower));
     expect(total(om)).toBe(2882);
-    await expect(
-      fetchDailyRainfall("nasa-power", machakos, "2025-03-01", "2025-05-31", fakeFetch(openMeteo)),
-    ).rejects.toThrow(SourceError);
+    expect(total(np)).toBe(2460);
   });
 });

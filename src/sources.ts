@@ -42,6 +42,13 @@ const OpenMeteoResponse = z.object({
   }),
 });
 
+const NasaPowerResponse = z.object({
+  header: z.object({ fill_value: z.number() }),
+  properties: z.object({
+    parameter: z.object({ PRECTOTCORR: z.record(z.string().regex(/^\d{8}$/), z.number()) }),
+  }),
+});
+
 async function getJson(source: DataSource, fetchImpl: Fetch, url: string): Promise<unknown> {
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) {
@@ -88,6 +95,37 @@ export async function fetchOpenMeteo(
   });
 }
 
+/** NASA POWER daily point data: `PRECTOTCORR`, in mm/day; the fill value marks missing days. */
+export async function fetchNasaPower(
+  region: Region,
+  start: string,
+  end: string,
+  fetchImpl: Fetch = fetch,
+): Promise<DailyRainfall[]> {
+  const params = new URLSearchParams({
+    parameters: "PRECTOTCORR",
+    community: "AG",
+    latitude: String(region.lat),
+    longitude: String(region.lon),
+    start: start.replaceAll("-", ""),
+    end: end.replaceAll("-", ""),
+    format: "JSON",
+  });
+  const json = await getJson(
+    "nasa-power",
+    fetchImpl,
+    `https://power.larc.nasa.gov/api/temporal/daily/point?${params.toString()}`,
+  );
+  const data = parse("nasa-power", NasaPowerResponse, json);
+  const fill = data.header.fill_value;
+  return Object.entries(data.properties.parameter.PRECTOTCORR)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, mm]) => ({
+      date: `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`,
+      rainfall_mm_x10: mm === fill || mm < 0 ? null : toMmX10(mm),
+    }));
+}
+
 export function fetchDailyRainfall(
   source: DataSource,
   region: Region,
@@ -95,8 +133,7 @@ export function fetchDailyRainfall(
   end: string,
   fetchImpl: Fetch = fetch,
 ): Promise<DailyRainfall[]> {
-  if (source !== "open-meteo") {
-    return Promise.reject(new SourceError(source, "not supported yet"));
-  }
-  return fetchOpenMeteo(region, start, end, fetchImpl);
+  return source === "open-meteo"
+    ? fetchOpenMeteo(region, start, end, fetchImpl)
+    : fetchNasaPower(region, start, end, fetchImpl);
 }
