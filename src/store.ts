@@ -106,3 +106,43 @@ export async function saveSubmission(
     ],
   );
 }
+
+/** Reads a named cursor, or `fallback` if it was never set. */
+export async function getCursor(db: Db, name: string, fallback: number): Promise<number> {
+  const { rows } = await db.query<{ value: number }>("SELECT value FROM cursor WHERE name = $1", [name]);
+  return rows[0]?.value ?? fallback;
+}
+
+export async function setCursor(db: Db, name: string, value: number): Promise<void> {
+  await db.query(
+    `INSERT INTO cursor (name, value) VALUES ($1, $2)
+     ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value`,
+    [name, value],
+  );
+}
+
+export interface Settlement {
+  policy_id: number;
+  tx_hash: string | null;
+  status: Status;
+  error: string | null;
+}
+
+/** Inserts or replaces the keeper's record for a policy. */
+export async function saveSettlement(db: Db, settlement: Settlement): Promise<void> {
+  await db.query(
+    `INSERT INTO settlements (policy_id, tx_hash, status, error) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (policy_id) DO UPDATE
+       SET tx_hash = EXCLUDED.tx_hash, status = EXCLUDED.status, error = EXCLUDED.error,
+           created_at = now()`,
+    [settlement.policy_id, settlement.tx_hash, settlement.status, settlement.error],
+  );
+}
+
+export async function getSettlement(db: Db, policyId: number): Promise<Settlement | null> {
+  const { rows } = await db.query<Settlement>(
+    "SELECT policy_id, tx_hash, status, error FROM settlements WHERE policy_id = $1",
+    [policyId],
+  );
+  return rows[0] ?? null;
+}
