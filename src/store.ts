@@ -146,3 +146,69 @@ export async function getSettlement(db: Db, policyId: number): Promise<Settlemen
   );
   return rows[0] ?? null;
 }
+
+export interface SubmissionPage {
+  items: Submission[];
+  next_cursor: string | null;
+}
+
+interface PageKey {
+  created_at: string;
+  region: string;
+  period: number;
+}
+
+const encodeKey = (key: PageKey) => Buffer.from(JSON.stringify(key)).toString("base64url");
+
+/** Decodes a `next_cursor`, or returns null if it is not one this service made. */
+export function decodeSubmissionCursor(cursor: string): PageKey | null {
+  try {
+    const key = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Partial<PageKey>;
+    return typeof key.created_at === "string" &&
+      !Number.isNaN(Date.parse(key.created_at)) &&
+      typeof key.region === "string" &&
+      Number.isInteger(key.period)
+      ? (key as PageKey)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Submissions newest first, keyset-paginated on (created_at desc, region,
+ * period) so pages stay stable while rows are added.
+ */
+export async function listSubmissions(
+  db: Db,
+  query: { status?: Status; limit: number; after?: PageKey },
+): Promise<SubmissionPage> {
+  const { rows } = await db.query<Submission & { page_at: string }>(
+    `SELECT ${SUBMISSION_COLUMNS},
+            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS page_at
+       FROM submissions
+      WHERE ($1::text IS NULL OR status = $1)
+        AND ($2::timestamptz IS NULL
+             OR created_at < $2
+             OR (created_at = $2 AND (region > $3 OR (region = $3 AND period > $4))))
+      ORDER BY submissions.created_at DESC, region, period
+      LIMIT $5`,
+    [query.status ?? null, query.after?.created_at ?? null, query.after?.region ?? null, query.after?.period ?? null, query.limit + 1],
+  );
+  const more = rows.length > query.limit;
+  const page = rows.slice(0, query.limit);
+  const last = page.at(-1);
+  return {
+    items: page.map((row) => ({
+      region: row.region,
+      period: row.period,
+      rainfall_mm_x10: row.rainfall_mm_x10,
+      observed_at: row.observed_at,
+      tx_hash: row.tx_hash,
+      status: row.status,
+      error: row.error,
+      created_at: row.created_at,
+    })),
+    next_cursor: more && last ? encodeKey({ created_at: last.page_at, region: last.region, period: last.period }) : null,
+  };
+}
