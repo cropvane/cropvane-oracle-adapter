@@ -1,0 +1,12 @@
+{
+  "regions": [
+    { "id": "KE_MACHAK", "name": "Machakos, Kenya", "lat": -1.52, "lon": 37.26 },
+    { "id": "KE_KITUI", "name": "Kitui, Kenya", "lat": -1.37, "lon": 38.01 },
+    { "id": "TZ_DODOMA", "name": "Dodoma, Tanzania", "lat": -6.17, "lon": 35.74 }
+  ],
+  "seasons": [
+    { "region": "KE_MACHAK", "period": 202501, "start": "2025-03-01", "end": "2025-05-31" },
+    { "region": "KE_KITUI", "period": 202501, "start": "2025-03-01", "end": "2025-05-31" },
+    { "region": "TZ_DODOMA", "period": 202501, "start": "2025-01-01", "end": "2025-04-30" }
+  ]
+}
