@@ -3,6 +3,12 @@ import type { RegionsFile } from "../regions.js";
 import { type DataSource, type Fetch, fetchDailyRainfall } from "../sources.js";
 import { getSubmission, upsertDaily } from "../store.js";
 
+/** The part of the pino logger the jobs use. */
+export interface JobLog {
+  info: (obj: object, msg: string) => void;
+  error: (obj: object, msg: string) => void;
+}
+
 export interface FetchJobDeps {
   db: Db;
   regions: RegionsFile;
@@ -10,7 +16,7 @@ export interface FetchJobDeps {
   /** The current time; injected so tests can pin "yesterday". */
   now: () => Date;
   fetchImpl?: Fetch;
-  log: { info: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void };
+  log: JobLog;
 }
 
 export interface FetchResult {
