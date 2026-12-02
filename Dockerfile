@@ -16,6 +16,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /app/dist ./dist
+COPY migrations ./migrations
+COPY config ./config
 USER node
 EXPOSE 8080
 CMD ["node", "dist/index.js"]
