@@ -2,12 +2,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { loadConfig } from "../src/config.js";
 import { VERSION, buildServer } from "../src/server.js";
+import { validEnv } from "./helpers.js";
 
-const config = loadConfig({
-  STELLAR_NETWORK: "testnet",
-  STELLAR_RPC_URL: "https://soroban-testnet.stellar.org",
-  STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
-});
+const config = loadConfig(validEnv());
 
 let app: FastifyInstance | undefined;
 

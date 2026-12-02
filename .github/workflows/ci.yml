@@ -44,10 +44,19 @@ jobs:
         run: docker build -t cropvane-oracle-adapter:ci .
       - name: Start it and check /health
         run: |
+          # A throwaway oracle key made for this run only; never a real one.
+          secret="$(docker run --rm cropvane-oracle-adapter:ci node -e \
+            "import('@stellar/stellar-sdk').then((s) => console.log(s.Keypair.random().secret()))")"
+          echo "::add-mask::$secret"
           docker run -d --name adapter -p 8080:8080 \
             -e STELLAR_NETWORK=testnet \
             -e STELLAR_RPC_URL=https://soroban-testnet.stellar.org \
             -e "STELLAR_NETWORK_PASSPHRASE=Test SDF Network ; September 2015" \
+            -e INDEX_CONTRACT_ID=CCTUCYF6ABAMA7JDDLT44F6I27O6PQCKUXSQNDOZ4INUDK7TLZHFORRQ \
+            -e POLICY_CONTRACT_ID=CBC4IS7EFMFIBRDNYMV4BFKQMP4P4NPXYQYL3PVQMALIF7VNCMXOQI7E \
+            -e DATABASE_URL=postgres://cropvane:cropvane@localhost:5432/cropvane \
+            -e DATA_SOURCE=open-meteo \
+            -e "ORACLE_SECRET_KEY=$secret" \
             cropvane-oracle-adapter:ci
           for attempt in $(seq 1 20); do
             if curl -sf localhost:8080/health; then echo; exit 0; fi
