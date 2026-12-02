@@ -1,4 +1,42 @@
+import { randomBytes } from "node:crypto";
 import { Keypair } from "@stellar/stellar-sdk";
+import pg from "pg";
+import { type Db, createDb, migrate } from "../src/db.js";
+
+/**
+ * PostgreSQL for tests, from TEST_DATABASE_URL (CI starts a postgres service;
+ * locally: `docker compose up db` and the URL in CONTRIBUTING.md). Database
+ * tests are skipped, loudly, when it is not set.
+ */
+export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
+if (!TEST_DATABASE_URL) {
+  console.warn("TEST_DATABASE_URL is not set: database tests are skipped");
+}
+
+/**
+ * A migrated database in a fresh schema of its own, so test files never see
+ * each other's rows. `drop()` removes the schema and closes the pool.
+ */
+export async function testDb(): Promise<{ db: Db; drop: () => Promise<void> }> {
+  const url = TEST_DATABASE_URL ?? "";
+  const schema = `t_${randomBytes(6).toString("hex")}`;
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  await admin.end();
+
+  const withSchema = new URL(url);
+  withSchema.searchParams.set("options", `-c search_path=${schema}`);
+  const db = createDb(withSchema.toString());
+  await migrate(db);
+  return {
+    db,
+    drop: async () => {
+      await db.query(`DROP SCHEMA ${schema} CASCADE`);
+      await db.end();
+    },
+  };
+}
 
 /**
  * A complete, valid environment for tests: the contract ids deployed on

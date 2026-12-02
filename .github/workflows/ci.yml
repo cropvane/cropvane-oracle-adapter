@@ -19,6 +19,23 @@ jobs:
   checks:
     name: lint, typecheck, test, build
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cropvane
+          POSTGRES_PASSWORD: cropvane
+          POSTGRES_DB: cropvane
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cropvane"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # Database tests run against this service; they must never be skipped in CI.
+      TEST_DATABASE_URL: postgres://cropvane:cropvane@localhost:5432/cropvane
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
