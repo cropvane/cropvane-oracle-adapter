@@ -29,8 +29,18 @@ generate() {
     echo "// @ts-nocheck: generated code does not follow this repo's strict compiler"
     echo "// settings; the types it exports are still checked where they are used."
     echo
-    cat "$TMP/$name/src/index.ts"
+    # The generator imports three types as values, which Node's ES modules
+    # reject at run time ("does not provide an export named ..."). Mark them
+    # as type-only imports.
+    sed -e 's/^  ClientOptions as ContractClientOptions,$/  type ClientOptions as ContractClientOptions,/' \
+      -e 's/^  MethodOptions,$/  type MethodOptions,/' \
+      -e 's/^  Result,$/  type Result,/' \
+      "$TMP/$name/src/index.ts"
   } > "$OUT/$name.ts"
+  grep -q "^  type MethodOptions,$" "$OUT/$name.ts" || {
+    echo "error: the generated imports changed; update the fix-up in $0" >&2
+    exit 1
+  }
   echo "wrote $OUT/$name.ts"
 }
 
