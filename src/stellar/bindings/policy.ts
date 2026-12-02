@@ -8,9 +8,9 @@ import { Address } from "@stellar/stellar-sdk";
 import {
   AssembledTransaction,
   Client as ContractClient,
-  ClientOptions as ContractClientOptions,
-  MethodOptions,
-  Result,
+  type ClientOptions as ContractClientOptions,
+  type MethodOptions,
+  type Result,
   Spec as ContractSpec,
 } from "@stellar/stellar-sdk/contract";
 import type {
