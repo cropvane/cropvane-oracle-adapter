@@ -15,7 +15,8 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "migrate": "node dist/migrate.js"
+    "migrate": "node dist/migrate.js",
+    "job": "node dist/run-job.js"
   },
   "dependencies": {
     "@fastify/rate-limit": "11.3.0",
