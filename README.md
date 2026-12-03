@@ -73,6 +73,7 @@ npm run build
 | [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) | Every CropVane repo, milestones and starter issues |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How this service fits into CropVane |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Dated decisions |
+| [Threat model](https://github.com/cropvane/cropvane-contracts/blob/main/docs/THREAT_MODEL.md) | What can go wrong across all three repos; lives in cropvane-contracts |
 | [`docs/standards/`](docs/standards/) | Engineering standards shared by every CropVane repo |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to pick an issue and open a pull request |
 | [`AGENTS.md`](AGENTS.md) | Rules for anyone, human or agent, changing this repo |
