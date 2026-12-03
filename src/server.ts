@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
+import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { Config } from "./config.js";
+import { type RouteDeps, registerRoutes } from "./routes.js";
 
 /** Error codes returned in `{ error: { code, message } }`; see docs/API.md. */
 export type ErrorCode = "INVALID_PARAMS" | "NOT_FOUND" | "RATE_LIMITED" | "INTERNAL";
@@ -26,16 +28,35 @@ const healthResponse = {
   },
 } as const;
 
-export function buildServer(config: Config, options: { logger?: boolean } = {}): FastifyInstance {
+/** Requests a minute per client IP on every route except /health. */
+export const RATE_LIMIT_PER_MINUTE = 120;
+
+export interface ServerOptions {
+  logger?: boolean;
+  /** The data routes; without them only /health is served. */
+  routes?: RouteDeps;
+}
+
+export function buildServer(config: Config, options: ServerOptions = {}): FastifyInstance {
   const app = Fastify({
     logger: options.logger === false ? false : { level: config.LOG_LEVEL },
   });
 
-  app.get("/health", { schema: { response: healthResponse } }, () => ({
+  app.get("/health", { schema: { response: healthResponse }, config: { rateLimit: false } }, () => ({
     status: "ok" as const,
     version: VERSION,
     network: config.STELLAR_NETWORK,
   }));
+
+  const routes = options.routes;
+  if (routes) {
+    // Inside a plugin registered after rate-limit, so its hook sees these routes.
+    void app.register(rateLimit, { max: RATE_LIMIT_PER_MINUTE, timeWindow: "1 minute" });
+    void app.register((scope, _opts, done) => {
+      registerRoutes(scope, routes);
+      done();
+    });
+  }
 
   app.setNotFoundHandler((request, reply) =>
     reply.code(404).send(errorBody("NOT_FOUND", `No route for ${request.method} ${request.url}`)),
