@@ -23,6 +23,12 @@ export interface SubmitResult {
   error?: string;
 }
 
+/**
+ * Seconds `observed_at` is set before the sum, so it is never ahead of the
+ * ledger the transaction is simulated against (docs/DECISIONS.md).
+ */
+export const OBSERVED_AT_MARGIN_SECS = 60;
+
 /** Contract errors meaning the index already has this oracle's reading. */
 const ALREADY_ON_CHAIN: Record<number, string> = {
   [IndexErrorCode.DuplicateReading]: "already submitted (DuplicateReading)",
@@ -54,7 +60,7 @@ export async function runSubmitJob(deps: SubmitJobDeps): Promise<SubmitResult[]>
       region: season.region,
       period: season.period,
       rainfall_mm_x10: readings.total_mm_x10,
-      observed_at: Math.floor(deps.now().getTime() / 1000),
+      observed_at: Math.floor(deps.now().getTime() / 1000) - OBSERVED_AT_MARGIN_SECS,
     };
     await saveSubmission(deps.db, { ...base, tx_hash: null, status: "pending", error: null });
     let result: SubmitResult;
