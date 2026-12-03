@@ -14,7 +14,7 @@ const regions: RegionsFile = {
 const season = regions.seasons[0] ?? expect.unreachable();
 const silent = { info: () => undefined, error: () => undefined };
 const AFTER = "2025-03-11T09:00:00Z";
-const AFTER_UNIX = Date.parse(AFTER) / 1000;
+const AFTER_UNIX = Date.parse(AFTER) / 1000 - 60; // observed_at is back-dated a minute
 
 describe.skipIf(!TEST_DATABASE_URL)("runSubmitJob", () => {
   let db: Db;
