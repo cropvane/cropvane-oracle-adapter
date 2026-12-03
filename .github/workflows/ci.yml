@@ -98,7 +98,7 @@ jobs:
           docker logs adapter
           exit 1
       - name: Serves from the migrated database
-        run: docker exec adapter node -e "fetch('http://localhost:8080/submissions').then((r) => process.exit(r.ok ? 0 : 1))"
+        run: curl -sf localhost:8080/submissions
       - name: Runs as a non-root user
         run: test "$(docker exec adapter whoami)" = "node"
 
