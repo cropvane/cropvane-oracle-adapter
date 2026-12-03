@@ -1,0 +1,88 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import type { Db } from "../src/db.js";
+import { runSubmitJob } from "../src/jobs/submit.js";
+import { seasonDays, type RegionsFile } from "../src/regions.js";
+import { ContractError, IndexErrorCode } from "../src/stellar/chain.js";
+import { getSubmission, upsertDaily } from "../src/store.js";
+import { fakeChain } from "./fake-chain.js";
+import { TEST_DATABASE_URL, testDb } from "./helpers.js";
+
+const regions: RegionsFile = {
+  regions: [{ id: "KE_MACHAK", name: "Machakos, Kenya", lat: -1.52, lon: 37.26 }],
+  seasons: [{ region: "KE_MACHAK", period: 202501, start: "2025-03-01", end: "2025-03-10" }],
+};
+const season = regions.seasons[0] ?? expect.unreachable();
+const silent = { info: () => undefined, error: () => undefined };
+const AFTER = "2025-03-11T09:00:00Z";
+const AFTER_UNIX = Date.parse(AFTER) / 1000 - 60; // observed_at is back-dated a minute
+
+describe.skipIf(!TEST_DATABASE_URL)("runSubmitJob", () => {
+  let db: Db;
+  let drop: (() => Promise<void>) | undefined;
+  let fake: ReturnType<typeof fakeChain>;
+
+  beforeEach(async () => {
+    await drop?.();
+    ({ db, drop } = await testDb());
+    fake = fakeChain();
+  });
+  afterAll(() => drop?.());
+
+  const storeAllDays = (value = 7) =>
+    upsertDaily(db, "KE_MACHAK", "open-meteo", seasonDays(season).map((date) => ({ date, rainfall_mm_x10: value })));
+  const run = (now: string) =>
+    runSubmitJob({ db, regions, source: "open-meteo", chain: fake.chain, now: () => new Date(now), log: silent });
+
+  it("submits the season total once the season has ended", async () => {
+    await storeAllDays();
+
+    expect(await run(AFTER)).toEqual([
+      { region: "KE_MACHAK", period: 202501, status: "confirmed", rainfall_mm_x10: 70, observed_at: AFTER_UNIX, tx_hash: "tx1" },
+    ]);
+    expect(fake.submitted).toEqual([{ region: "KE_MACHAK", period: 202501, rainfall_mm_x10: 70, observed_at: AFTER_UNIX }]);
+    expect(await getSubmission(db, "KE_MACHAK", 202501)).toMatchObject({ status: "confirmed", tx_hash: "tx1" });
+  });
+
+  it("waits until the day after the season's last day", async () => {
+    await storeAllDays();
+    expect(await run("2025-03-10T23:59:00Z")).toEqual([]);
+  });
+
+  it("never submits a season with a missing day", async () => {
+    await storeAllDays();
+    await db.query("DELETE FROM rainfall_daily WHERE date = '2025-03-05'");
+
+    expect(await run(AFTER)).toEqual([]);
+    expect(fake.submitted).toEqual([]);
+    expect(await getSubmission(db, "KE_MACHAK", 202501)).toBeNull();
+  });
+
+  it("does not submit again after a confirmed submission", async () => {
+    await storeAllDays();
+    await run(AFTER);
+    expect(await run("2025-03-12T09:00:00Z")).toEqual([]);
+    expect(fake.submitted).toHaveLength(1);
+  });
+
+  it.each([
+    [IndexErrorCode.DuplicateReading, "already submitted (DuplicateReading)"],
+    [IndexErrorCode.AlreadyFinalized, "index already final (AlreadyFinalized)"],
+  ])("records contract error %i as already on-chain", async (code, note) => {
+    await storeAllDays();
+    fake.fail.submit = new ContractError(code, `Error(Contract, #${String(code)})`);
+
+    expect(await run(AFTER)).toMatchObject([{ status: "confirmed", error: note }]);
+    expect(await getSubmission(db, "KE_MACHAK", 202501)).toMatchObject({ status: "confirmed", tx_hash: null, error: note });
+  });
+
+  it("marks other failures failed and retries them on the next run", async () => {
+    await storeAllDays();
+    fake.fail.submit = new Error("RPC timeout");
+
+    expect(await run(AFTER)).toMatchObject([{ status: "failed", error: "RPC timeout" }]);
+    expect(await getSubmission(db, "KE_MACHAK", 202501)).toMatchObject({ status: "failed" });
+
+    delete fake.fail.submit;
+    expect(await run("2025-03-11T10:00:00Z")).toMatchObject([{ status: "confirmed", tx_hash: "tx1" }]);
+  });
+});

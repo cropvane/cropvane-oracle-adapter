@@ -20,7 +20,7 @@ Two instances with different data sources and different keys make the index quor
 | `open-meteo` | Open-Meteo historical weather API (`archive-api.open-meteo.com/v1/archive`) | `daily.precipitation_sum` (mm) | no |
 | `nasa-power` | NASA POWER daily point API (`power.larc.nasa.gov/api/temporal/daily/point`) | `PRECTOTCORR` (mm/day) | no |
 
-Values are converted to tenths of a millimetre (`rainfall_mm_x10`, rounded to the nearest integer), the unit of the `index` contract. A day the source reports as missing is stored as missing and blocks submission for that season until it is filled or the season is marked incomplete (M2 decides the rule; record it in `docs/DECISIONS.md`).
+Values are converted to tenths of a millimetre (`rainfall_mm_x10`, rounded to the nearest integer), the unit of the `index` contract. A day the source reports as missing is stored as missing and blocks submission for that season until a later fetch fills it; the service never submits a total with a day missing (see `docs/DECISIONS.md`). A season with a missing day shows `"complete": false` in `GET /readings`.
 
 ## Configuration
 
@@ -63,8 +63,10 @@ All responses are JSON. Errors are `{ "error": { "code": "<CODE>", "message": "<
 | --- | --- | --- |
 | `GET /health` | `{ status: "ok", version, network }` | M0 |
 | `GET /regions` | configured regions and seasons | M2 |
-| `GET /readings/:region/:period` | `{ region, period, source, days: [{ date, rainfall_mm_x10 }], total_mm_x10, submission: { tx_hash, observed_at, status } \| null }` | M2 |
-| `GET /submissions?status=` | recent submissions with their transaction hashes, paginated (cursor, max 100) | M2 |
+| `GET /readings/:region/:period` | `{ region, period, source, days: [{ date, rainfall_mm_x10 }], complete, total_mm_x10, submission: { tx_hash, observed_at, status } \| null }`; `rainfall_mm_x10` is `null` for a missing day and `total_mm_x10` is `null` until `complete` | M2 |
+| `GET /submissions?status=&limit=&cursor=` | `{ items: [{ region, period, rainfall_mm_x10, observed_at, tx_hash, status, error, created_at }], next_cursor }`, newest first; `status` filters, `limit` is 1 to 100 (default 20), `next_cursor` is an opaque string to pass back as `cursor`, or `null` on the last page | M2 |
+
+`:region` must be a configured region and `:period` one of its seasons, otherwise `NOT_FOUND`. Every route except `/health` is rate limited to 120 requests a minute per client IP; over the limit the answer is `RATE_LIMITED`.
 
 ## Database (PostgreSQL, from M2)
 
@@ -73,7 +75,9 @@ All responses are JSON. Errors are `{ "error": { "code": "<CODE>", "message": "<
 | `rainfall_daily` | `region`, `date`, `source`, `rainfall_mm_x10` (nullable for missing), `fetched_at` | (`region`, `date`, `source`) |
 | `submissions` | `region`, `period`, `rainfall_mm_x10`, `observed_at`, `tx_hash`, `status` (`pending`, `confirmed`, `failed`), `error`, `created_at` | (`region`, `period`) |
 | `settlements` | `policy_id`, `tx_hash`, `status`, `error`, `created_at` | `policy_id` |
-| `cursor` | `name`, `ledger` | `name` |
+| `cursor` | `name`, `value` (bigint) | `name` |
+
+The keeper keeps one cursor, `keeper_first_open_policy`: the lowest policy id that may still be unsettled.
 
 Migrations live in `migrations/` and run with `npm run migrate`.
 
@@ -82,8 +86,8 @@ Migrations live in `migrations/` and run with `npm run migrate`.
 | Job | Schedule | What it does |
 | --- | --- | --- |
 | fetch | daily | fetch the previous days' rainfall for every region with an open or recently ended season; idempotent upserts |
-| submit | hourly | for each season that ended and has no confirmed submission: sum the days, call `index.submit_reading(oracle, region, period, total, observed_at)`, record the transaction |
-| keeper | hourly | find unsettled policies whose season ended and whose index is final (from `policy_bought` and `reading_finalized` events), call `policy.settle(policy_id)` |
+| submit | hourly | for each season that ended, has every day's value and has no confirmed submission: sum the days, call `index.submit_reading(oracle, region, period, total, observed_at)` with `observed_at` the Unix time of the sum minus 60 seconds (see `docs/DECISIONS.md`), record the transaction |
+| keeper | hourly | read policies with `policy.get_policy(id)` from the cursor upward until an id returns nothing; for each unsettled one whose product's season has ended (`policy.get_product`) and whose index is final (`index.finalized`), call `policy.settle(policy_id)`; move the cursor past the leading settled ids |
 
 Every job is safe to run twice: submissions are keyed by (region, period) and the contract rejects duplicates with `DuplicateReading`, which the job records as already submitted.
 
@@ -94,5 +98,6 @@ Every job is safe to run twice: submissions are keyed by (region, period) and th
 | `submit_reading` | `index` | this instance's oracle key |
 | `settle` | `policy` | this instance's oracle key (any account may settle) |
 | `finalized`, `readings` | `index` | read-only simulation |
+| `get_policy`, `get_product` | `policy` | read-only simulation |
 
 Contract bindings are generated with `stellar contract bindings typescript` from the deployed contracts and committed under `src/stellar/bindings/`.
