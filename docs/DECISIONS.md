@@ -2,6 +2,15 @@
 
 Architecture and product decisions for this repo, newest first. Add an entry whenever a choice is made that the PRD, SPEC or standards do not already settle. Never edit an old entry; if a decision changes, add a new entry that supersedes it.
 
+## 2026-12-03: observed_at is set 60 seconds before the sum
+
+- Status: accepted
+- Context: The first testnet submissions on 2026-12-03 were refused with `FutureReading` (index error 7). Transactions are simulated against the last closed ledger, whose timestamp trails the wall clock by a few seconds, so an `observed_at` of "now" can be in that ledger's future.
+- Options: retry until the ledger catches up; read the latest ledger's close time from the RPC; back-date by a fixed margin.
+- Decision: `observed_at` is the Unix time of the sum minus 60 seconds.
+- Reason: one fixed margin, no extra RPC call, and far below the index's maximum reading age (7 days on testnet). A ledger closes about every 5 seconds, so 60 seconds also covers a lagging RPC node.
+- Consequences: `observed_at` is a lower bound on when the sum was made, not the exact time. A host clock more than 60 seconds fast would still trip `FutureReading`; such submissions are marked failed and retried, and the log names the error.
+
 ## 2026-12-02: A season with a missing day is never submitted
 
 - Status: accepted

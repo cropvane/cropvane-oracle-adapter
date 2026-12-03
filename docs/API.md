@@ -86,7 +86,7 @@ Migrations live in `migrations/` and run with `npm run migrate`.
 | Job | Schedule | What it does |
 | --- | --- | --- |
 | fetch | daily | fetch the previous days' rainfall for every region with an open or recently ended season; idempotent upserts |
-| submit | hourly | for each season that ended, has every day's value and has no confirmed submission: sum the days, call `index.submit_reading(oracle, region, period, total, observed_at)` with `observed_at` the Unix time of the sum, record the transaction |
+| submit | hourly | for each season that ended, has every day's value and has no confirmed submission: sum the days, call `index.submit_reading(oracle, region, period, total, observed_at)` with `observed_at` the Unix time of the sum minus 60 seconds (see `docs/DECISIONS.md`), record the transaction |
 | keeper | hourly | read policies with `policy.get_policy(id)` from the cursor upward until an id returns nothing; for each unsettled one whose product's season has ended (`policy.get_product`) and whose index is final (`index.finalized`), call `policy.settle(policy_id)`; move the cursor past the leading settled ids |
 
 Every job is safe to run twice: submissions are keyed by (region, period) and the contract rejects duplicates with `DuplicateReading`, which the job records as already submitted.
