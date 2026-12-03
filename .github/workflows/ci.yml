@@ -53,6 +53,21 @@ jobs:
   docker:
     name: container image
     runs-on: ubuntu-latest
+    services:
+      # The service applies its migrations at start, so it needs a database.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cropvane
+          POSTGRES_PASSWORD: cropvane
+          POSTGRES_DB: cropvane
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cropvane"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,7 +80,8 @@ jobs:
           secret="$(docker run --rm cropvane-oracle-adapter:ci node -e \
             "import('@stellar/stellar-sdk').then((s) => console.log(s.Keypair.random().secret()))")"
           echo "::add-mask::$secret"
-          docker run -d --name adapter -p 8080:8080 \
+          # Host networking, so the container reaches the postgres service on localhost.
+          docker run -d --name adapter --network host \
             -e STELLAR_NETWORK=testnet \
             -e STELLAR_RPC_URL=https://soroban-testnet.stellar.org \
             -e "STELLAR_NETWORK_PASSPHRASE=Test SDF Network ; September 2015" \
@@ -81,6 +97,8 @@ jobs:
           done
           docker logs adapter
           exit 1
+      - name: Serves from the migrated database
+        run: docker exec adapter node -e "fetch('http://localhost:8080/submissions').then((r) => process.exit(r.ok ? 0 : 1))"
       - name: Runs as a non-root user
         run: test "$(docker exec adapter whoami)" = "node"
 
