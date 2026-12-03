@@ -4,6 +4,21 @@ All notable changes to this repo are recorded here. The format follows Keep a Ch
 
 ## [Unreleased]
 
+### Added (M2 oracle)
+
+- Regions and seasons file (`config/regions.json`, validated with zod): Machakos and Kitui in Kenya, Dodoma in Tanzania.
+- Open-Meteo and NASA POWER daily rainfall clients, tested against recorded responses.
+- PostgreSQL migrations and a migration runner with an advisory lock.
+- Fetch job (daily), submit job (hourly) and settlement keeper (hourly) with a scheduler that never overlaps a job with itself, and `npm run job` to run one job once.
+- Contract bindings generated from the testnet deployment, behind a `Chain` interface that maps contract errors to codes.
+- `GET /regions`, `GET /readings/:region/:period` and paginated `GET /submissions`, rate limited per client IP.
+- Verified on testnet: two instances finalized three regions' 2025 indexes, and the keeper settled a policy on its own.
+
+### Changed (M2 oracle)
+
+- `observed_at` is set 60 seconds before the sum, so it is never ahead of the ledger used for simulation.
+- The CI container check runs with PostgreSQL.
+
 ### Added (M0 bootstrap)
 
 - `docs/API.md` specifying the data sources, configuration, routes, database tables, jobs and contract calls, each marked with its milestone.
