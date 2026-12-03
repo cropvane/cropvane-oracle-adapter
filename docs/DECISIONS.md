@@ -2,6 +2,23 @@
 
 Architecture and product decisions for this repo, newest first. Add an entry whenever a choice is made that the PRD, SPEC or standards do not already settle. Never edit an old entry; if a decision changes, add a new entry that supersedes it.
 
+## 2026-12-03: Every instance runs the keeper; one run reads at most 500 policies
+
+- Status: accepted
+- Context: `docs/API.md` says each instance runs the settlement keeper but not what happens when two do, or how long one run may take.
+- Decision: both oracle instances run the keeper hourly. A policy another keeper settled first returns `AlreadySettled`, which counts as settled. One run reads at most 500 policy ids from its cursor; the next run continues.
+- Reason: two keepers mean settlement does not stop when one instance is down, and `settle` is open to any account, so there is nothing to coordinate. The cap keeps a run short even with a long backlog.
+- Consequences: a policy may cost two settle simulations when both keepers reach it in the same hour; only one transaction succeeds. Each keeper pays its own fees.
+
+## 2026-12-03: Bindings come from the deprecated `--contract-id` generator
+
+- Status: accepted
+- Context: Stellar CLI 28.1 marks `stellar contract bindings typescript --contract-id` as deprecated, and the generated code imports three types as values, which Node's ES module loader rejects.
+- Options: generate from the deployed contract id; generate from the wasm files in cropvane-contracts; write the calls by hand with `Contract` and `scValToNative`.
+- Decision: keep generating from the deployed id with `scripts/generate-bindings.sh`, which marks those imports type-only and fails if the generator's output changes shape.
+- Reason: the bindings then match exactly what is on testnet, and the generated client handles argument encoding, simulation and result decoding.
+- Consequences: switch to the replacement command when a CLI release removes the flag; the script is the only place to change.
+
 ## 2026-12-03: observed_at is set 60 seconds before the sum
 
 - Status: accepted
