@@ -21,7 +21,22 @@ describe("loadConfig", () => {
       PORT: 8080,
       LOG_LEVEL: "info",
       REGIONS_FILE: "config/regions.json",
+      CORS_ORIGINS: [],
     });
+  });
+
+  it("splits CORS_ORIGINS and trims spaces and trailing slashes", () => {
+    const config = loadConfig({
+      ...validEnv(),
+      CORS_ORIGINS: "https://cropvane.example.org/, http://localhost:3000 ,",
+    });
+    expect(config.CORS_ORIGINS).toEqual(["https://cropvane.example.org", "http://localhost:3000"]);
+  });
+
+  it("rejects CORS origins that are not https, or http off localhost", () => {
+    expect(issuesOf({ ...validEnv(), CORS_ORIGINS: "http://cropvane.example.org" })).toContain("CORS_ORIGINS");
+    expect(issuesOf({ ...validEnv(), CORS_ORIGINS: "*" })).toContain("CORS_ORIGINS");
+    expect(issuesOf({ ...validEnv(), CORS_ORIGINS: "https://a.example.org/path" })).toContain("CORS_ORIGINS");
   });
 
   it("reads PORT, LOG_LEVEL and REGIONS_FILE when given", () => {
