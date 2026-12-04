@@ -4,6 +4,10 @@ All notable changes to this repo are recorded here. The format follows Keep a Ch
 
 ## [Unreleased]
 
+### Added (Wave readiness)
+
+- `CORS_ORIGINS`: browser origins allowed to call the API, so cropvane-web can read `GET /readings` from another address. GET and preflight only; none by default.
+
 ### Added (M2 oracle)
 
 - Regions and seasons file (`config/regions.json`, validated with zod): Machakos and Kitui in Kenya, Dodoma in Tanzania.

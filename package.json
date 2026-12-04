@@ -2,6 +2,14 @@
   "name": "cropvane-oracle-adapter",
   "version": "0.1.0",
   "description": "CropVane oracle: rainfall data, index submissions and the settlement keeper.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cropvane/cropvane-oracle-adapter.git"
+  },
+  "homepage": "https://github.com/cropvane/cropvane-oracle-adapter#readme",
+  "bugs": {
+    "url": "https://github.com/cropvane/cropvane-oracle-adapter/issues"
+  },
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -19,6 +27,7 @@
     "job": "node dist/run-job.js"
   },
   "dependencies": {
+    "@fastify/cors": "11.4.3",
     "@fastify/rate-limit": "11.3.0",
     "@stellar/stellar-sdk": "17.4.0",
     "fastify": "5.12.8",

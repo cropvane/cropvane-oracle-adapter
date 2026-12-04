@@ -11,6 +11,25 @@ const ContractId = z
   .string()
   .refine((value) => StrKey.isValidContract(value), { error: "must be a contract id (C...)" });
 
+/** A browser origin: https://host[:port], or http on localhost for development. */
+function isOrigin(value: string): boolean {
+  return /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(value) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(value);
+}
+
+/** Comma-separated origins allowed to call the API from a browser; empty means none. */
+const CorsOrigins = z
+  .string()
+  .default("")
+  .transform((value) =>
+    value
+      .split(",")
+      .map((origin) => origin.trim().replace(/\/+$/, ""))
+      .filter((origin) => origin !== ""),
+  )
+  .refine((origins) => origins.every(isOrigin), {
+    error: "must be comma-separated origins like https://app.example.org (http only on localhost)",
+  });
+
 const ConfigSchema = z.object({
   STELLAR_NETWORK: z.enum(["testnet", "mainnet"]),
   STELLAR_RPC_URL: z.url({ protocol: /^https$/, error: "must be an https URL" }),
@@ -30,6 +49,7 @@ const ConfigSchema = z.object({
       error: "must be a Stellar secret key (S...)",
     }),
   REGIONS_FILE: z.string().min(1).default("config/regions.json"),
+  CORS_ORIGINS: CorsOrigins,
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

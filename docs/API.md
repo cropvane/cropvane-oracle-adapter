@@ -39,6 +39,7 @@ Read once at start from environment variables and validated; the service refuses
 | `DATA_SOURCE` | yes from M2 | `open-meteo` or `nasa-power` | M2 |
 | `ORACLE_SECRET_KEY` | yes from M2 | the oracle account's secret key (S...); never logged | M2 |
 | `REGIONS_FILE` | no, default `config/regions.json` | regions and seasons to cover | M2 |
+| `CORS_ORIGINS` | no, default none | comma-separated browser origins allowed to call the API, e.g. `https://app.example.org,http://localhost:3000`; https only, except http on localhost. cropvane-web calls `GET /readings` from the browser, so list its origin here | M4 |
 
 `config/regions.json`:
 
