@@ -2,16 +2,6 @@
 
 How to commit while building, so every repo has a readable, reviewable history that shows the product being built step by step.
 
-## What recently approved Wave repos looked like
-
-From the GitHub history of every repo in the Stellar Wave program at the date it applied (see `01-ecosystem-findings.md`):
-
-- Repos approved in September 2026 had a median of 76 commits at application; October approvals had 102.
-- Most were only days or a few weeks old. The history came from building a first working version quickly, in many small steps.
-- Early-2026 approvals with 2 commits (one big "initial commit") stopped being the norm by mid-year.
-
-A repo that has finished M0 and M1 with the batching below will naturally have a history of that size and shape. The goal is a history that is real, not a number to reach.
-
 ## What a batch is
 
 A batch is one logical unit of work, committed once it is complete and its checks pass:
@@ -78,8 +68,6 @@ test(e2e): scripted testnet season from deposit to payout
 docs(readme): quick start and status after M1
 docs(handoff): M1 done, next is oracle adapter M2
 ```
-
-Across M0 and M1 of a project's three repos, this produces a history in the range recent approvals had, because there is that much real work to do.
 
 ## Pushing and merging
 

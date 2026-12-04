@@ -29,7 +29,7 @@ Not in v1:
 | M1 | Contracts on testnet | `index`, `pool`, `policy` implemented with full tests (every error path, auth tests, balance conservation); deployed by script; a scripted end-to-end test on testnet: deposit, buy, two oracle readings, settle, payout received. |
 | M2 | Oracle adapter | Two adapters submit real readings for 3 regions on testnet; median and staleness logic verified against recorded data; keeper settles ended policies automatically. |
 | M3 | Web app | Farmer and LP flows work with Freighter and one other wallet; admin page creates a product; e2e tests for buy and deposit. |
-| M4 | Wave-ready | 20+ issues written per the template; THREAT_MODEL.md drafted (oracle manipulation, pool insolvency, admin key); README demo video link. |
+| M4 | Wave-ready | 20+ issues written per the template; THREAT_MODEL.md drafted (oracle manipulation, pool insolvency, admin key); a demo walk-through recorded with `npm run demo` in cropvane-web. |
 | M5 | Mainnet candidate | External review findings fixed; admin is a multisig; human sign-off. |
 
 ## Risks and open questions
