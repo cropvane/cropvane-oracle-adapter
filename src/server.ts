@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import type { Config } from "./config.js";
@@ -41,6 +42,12 @@ export function buildServer(config: Config, options: ServerOptions = {}): Fastif
   const app = Fastify({
     logger: options.logger === false ? false : { level: config.LOG_LEVEL },
   });
+
+  // cropvane-web reads /readings from the browser, which needs CORS headers
+  // for the web app's origin. Read-only API, so GET (and preflight) only.
+  if (config.CORS_ORIGINS.length > 0) {
+    void app.register(cors, { origin: config.CORS_ORIGINS, methods: ["GET"] });
+  }
 
   app.get("/health", { schema: { response: healthResponse }, config: { rateLimit: false } }, () => ({
     status: "ok" as const,

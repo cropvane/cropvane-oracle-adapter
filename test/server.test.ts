@@ -46,3 +46,48 @@ describe("errors", () => {
     expect(response.body).not.toContain("hunter2");
   });
 });
+
+describe("CORS", () => {
+  const withCors = loadConfig({ ...validEnv(), CORS_ORIGINS: "https://cropvane.example.org" });
+
+  it("allows a configured origin", async () => {
+    app = buildServer(withCors, { logger: false });
+    const response = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { origin: "https://cropvane.example.org" },
+    });
+    expect(response.headers["access-control-allow-origin"]).toBe("https://cropvane.example.org");
+  });
+
+  it("answers a preflight for GET", async () => {
+    app = buildServer(withCors, { logger: false });
+    const response = await app.inject({
+      method: "OPTIONS",
+      url: "/health",
+      headers: { origin: "https://cropvane.example.org", "access-control-request-method": "GET" },
+    });
+    expect(response.statusCode).toBe(204);
+    expect(response.headers["access-control-allow-methods"]).toBe("GET");
+  });
+
+  it("sends no CORS header to other origins", async () => {
+    app = buildServer(withCors, { logger: false });
+    const response = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { origin: "https://evil.example.com" },
+    });
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("sends no CORS header when no origin is configured", async () => {
+    app = buildServer(config, { logger: false });
+    const response = await app.inject({
+      method: "GET",
+      url: "/health",
+      headers: { origin: "https://cropvane.example.org" },
+    });
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+});
