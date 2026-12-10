@@ -32,6 +32,12 @@ export function asContractError(error: unknown): unknown {
   return match ? new ContractError(Number(match[1]), message) : error;
 }
 
+export interface OracleReading {
+  oracle: string;
+  rainfall_mm_x10: number;
+  observed_at: number;
+}
+
 export interface PolicyView {
   id: number;
   product: string;
@@ -56,6 +62,7 @@ export interface Chain {
     observed_at: number;
   }): Promise<string>;
   finalized(region: string, period: number): Promise<number | null>;
+  readings(region: string, period: number): Promise<OracleReading[]>;
   getPolicy(id: number): Promise<PolicyView | null>;
   getProduct(id: string): Promise<ProductView | null>;
   /** Settles a policy and returns the transaction hash. */
@@ -106,6 +113,15 @@ export function stellarChain(config: Config): Chain {
 
     finalized: (region, period) =>
       call(async () => (await index.finalized({ region, period })).result ?? null),
+
+    readings: (region, period) =>
+      call(async () =>
+        (await index.readings({ region, period })).result.map((r) => ({
+          oracle: r.oracle,
+          rainfall_mm_x10: r.rainfall_mm_x10,
+          observed_at: Number(r.observed_at),
+        })),
+      ),
 
     getPolicy: (id) =>
       call(async () => {

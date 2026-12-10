@@ -12,6 +12,8 @@ export interface SubmitJobDeps {
   chain: Chain;
   now: () => Date;
   log: JobLog;
+  /** Percentage difference above which another oracle's reading triggers a warning (default 25). */
+  divergenceWarnPct?: number;
 }
 
 export interface SubmitResult {
@@ -42,6 +44,13 @@ const ALREADY_ON_CHAIN: Record<number, string> = {
  * saved as pending before the call, so a crash leaves a visible trace and the
  * next run retries; a duplicate on-chain counts as confirmed.
  */
+/** Percentage difference between this oracle's reading and another oracle's reading. */
+export function divergencePct(ours: number, theirs: number): number {
+  if (ours === theirs) return 0;
+  if (ours === 0) return 100;
+  return (Math.abs(theirs - ours) / Math.abs(ours)) * 100;
+}
+
 export async function runSubmitJob(deps: SubmitJobDeps): Promise<SubmitResult[]> {
   const today = deps.now().toISOString().slice(0, 10);
   const results: SubmitResult[] = [];
@@ -77,6 +86,50 @@ export async function runSubmitJob(deps: SubmitJobDeps): Promise<SubmitResult[]>
       await saveSubmission(deps.db, { ...base, tx_hash: null, status, error: message });
       if (note) deps.log.info({ ...base, note }, "reading already on-chain");
       else deps.log.error({ ...base, err: message }, "submit failed");
+    }
+    if (result.status === "confirmed") {
+      const threshold = deps.divergenceWarnPct ?? 25;
+      try {
+        const onChain = await deps.chain.readings(season.region, season.period);
+        const warnings: string[] = [];
+        for (const other of onChain) {
+          if (other.oracle === deps.chain.oracle) continue;
+          const pct = divergencePct(base.rainfall_mm_x10, other.rainfall_mm_x10);
+          if (pct > threshold) {
+            const pctRounded = Number(pct.toFixed(1));
+            const warnFn = deps.log.warn ?? deps.log.info;
+            warnFn(
+              {
+                region: season.region,
+                period: season.period,
+                other_oracle: other.oracle,
+                ours_mm_x10: base.rainfall_mm_x10,
+                theirs_mm_x10: other.rainfall_mm_x10,
+                divergence_pct: pctRounded,
+              },
+              "other oracle reading diverges",
+            );
+            warnings.push(
+              `divergence ${String(pctRounded)}% vs ${other.oracle} (ours=${String(base.rainfall_mm_x10)}, theirs=${String(other.rainfall_mm_x10)})`,
+            );
+          }
+        }
+        if (warnings.length > 0) {
+          const combined = [result.error, ...warnings].filter(Boolean).join("; ");
+          result = { ...result, error: combined };
+          await saveSubmission(deps.db, {
+            ...base,
+            tx_hash: result.tx_hash ?? null,
+            status: result.status,
+            error: combined,
+          });
+        }
+      } catch (readError) {
+        deps.log.error(
+          { region: season.region, period: season.period, err: readError instanceof Error ? readError.message : String(readError) },
+          "failed to check other oracle readings",
+        );
+      }
     }
     results.push(result);
   }

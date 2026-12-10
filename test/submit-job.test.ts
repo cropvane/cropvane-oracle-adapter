@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db.js";
-import { runSubmitJob } from "../src/jobs/submit.js";
+import { divergencePct, runSubmitJob } from "../src/jobs/submit.js";
 import { seasonDays, type RegionsFile } from "../src/regions.js";
 import { ContractError, IndexErrorCode } from "../src/stellar/chain.js";
 import { getSubmission, upsertDaily } from "../src/store.js";
@@ -84,5 +84,92 @@ describe.skipIf(!TEST_DATABASE_URL)("runSubmitJob", () => {
 
     delete fake.fail.submit;
     expect(await run("2025-03-11T10:00:00Z")).toMatchObject([{ status: "confirmed", tx_hash: "tx1" }]);
+  });
+});
+
+describe("runSubmitJob oracle divergence detection (unit)", () => {
+  function memorySubmitDb() {
+    const saved: { status: string; error: string | null }[] = [];
+    const days = seasonDays(season).map((date) => ({ date, rainfall_mm_x10: 10 }));
+    const db = {
+      query: (sql: string, params: unknown[] = []) => {
+        if (sql.includes("FROM submissions")) return Promise.resolve({ rows: [] });
+        if (sql.includes("FROM rainfall_daily")) return Promise.resolve({ rows: days });
+        if (sql.includes("INTO submissions")) {
+          saved.push({ status: String(params[5]), error: (params[6] as string | null) ?? null });
+          return Promise.resolve({ rows: [] });
+        }
+        return Promise.resolve({ rows: [] });
+      },
+    } as unknown as Db;
+    return { db, saved };
+  }
+
+  it("warns once with both values and records note when another oracle diverges by 40%, and does not warn at 10%", async () => {
+    const { db, saved } = memorySubmitDb();
+    const fake = fakeChain();
+    // Season total = 10 days * 10 = 100
+    fake.readingsMap.set("KE_MACHAK/202501", [
+      { oracle: "GORACLE", rainfall_mm_x10: 100, observed_at: AFTER_UNIX },
+      { oracle: "GOTHER_CLOSE", rainfall_mm_x10: 110, observed_at: AFTER_UNIX }, // 10% away -> no warn
+      { oracle: "GOTHER_FAR", rainfall_mm_x10: 140, observed_at: AFTER_UNIX }, // 40% away -> warn!
+    ]);
+
+    const warns: { obj: object; msg: string }[] = [];
+    const log = {
+      info: () => undefined,
+      warn: (obj: object, msg: string) => { warns.push({ obj, msg }); },
+      error: () => undefined,
+    };
+
+    const results = await runSubmitJob({
+      db,
+      regions,
+      source: "open-meteo",
+      chain: fake.chain,
+      now: () => new Date(AFTER),
+      log,
+      divergenceWarnPct: 25,
+    });
+
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toMatchObject({
+      msg: "other oracle reading diverges",
+      obj: {
+        other_oracle: "GOTHER_FAR",
+        ours_mm_x10: 100,
+        theirs_mm_x10: 140,
+        divergence_pct: 40,
+      },
+    });
+    expect(results[0]?.error).toContain("divergence 40% vs GOTHER_FAR");
+    expect(saved.at(-1)?.error).toContain("ours=100, theirs=140");
+  });
+
+  it("respects a custom lower threshold", async () => {
+    const { db } = memorySubmitDb();
+    const fake = fakeChain();
+    fake.readingsMap.set("KE_MACHAK/202501", [
+      { oracle: "GOTHER_CLOSE", rainfall_mm_x10: 110, observed_at: AFTER_UNIX }, // 10% away
+    ]);
+    const warns: object[] = [];
+    const log = {
+      info: () => undefined,
+      warn: (obj: object) => { warns.push(obj); },
+      error: () => undefined,
+    };
+
+    await runSubmitJob({
+      db,
+      regions,
+      source: "open-meteo",
+      chain: fake.chain,
+      now: () => new Date(AFTER),
+      log,
+      divergenceWarnPct: 5,
+    });
+    expect(warns).toHaveLength(1);
+    expect(divergencePct(100, 140)).toBe(40);
+    expect(divergencePct(100, 110)).toBe(10);
   });
 });

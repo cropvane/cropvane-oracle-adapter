@@ -49,6 +49,7 @@ const ConfigSchema = z.object({
       error: "must be a Stellar secret key (S...)",
     }),
   REGIONS_FILE: z.string().min(1).default("config/regions.json"),
+  DIVERGENCE_WARN_PCT: z.coerce.number().min(0).max(1000).default(25),
   CORS_ORIGINS: CorsOrigins,
 });
 

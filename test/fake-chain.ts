@@ -1,4 +1,4 @@
-import type { Chain, PolicyView, ProductView } from "../src/stellar/chain.js";
+import type { Chain, OracleReading, PolicyView, ProductView } from "../src/stellar/chain.js";
 
 /** An in-memory Chain for the job tests; set `fail` to make a call throw. */
 export function fakeChain() {
@@ -7,6 +7,7 @@ export function fakeChain() {
   const policies = new Map<number, PolicyView>();
   const products = new Map<string, ProductView>();
   const finals = new Map<string, number>();
+  const readingsMap = new Map<string, OracleReading[]>();
   const fail: { submit?: Error; settle?: Map<number, Error> } = {};
   let tx = 0;
 
@@ -18,6 +19,7 @@ export function fakeChain() {
       return Promise.resolve(`tx${String(++tx)}`);
     },
     finalized: (region, period) => Promise.resolve(finals.get(`${region}/${String(period)}`) ?? null),
+    readings: (region, period) => Promise.resolve(readingsMap.get(`${region}/${String(period)}`) ?? []),
     getPolicy: (id) => Promise.resolve(policies.get(id) ?? null),
     getProduct: (id) => Promise.resolve(products.get(id) ?? null),
     settle: (policyId) => {
@@ -29,5 +31,5 @@ export function fakeChain() {
       return Promise.resolve(`tx${String(++tx)}`);
     },
   };
-  return { chain, submitted, settled, policies, products, finals, fail };
+  return { chain, submitted, settled, policies, products, finals, readingsMap, fail };
 }
