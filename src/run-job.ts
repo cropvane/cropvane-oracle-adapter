@@ -32,7 +32,7 @@ async function run(): Promise<unknown> {
   await migrate(db);
   const chain = stellarChain(config);
   if (name === "fetch") return runFetchJob({ db, regions, source, now, log });
-  if (name === "submit") return runSubmitJob({ db, regions, source, chain, now, log });
+  if (name === "submit") return runSubmitJob({ db, regions, source, chain, now, log, divergenceWarnPct: config.DIVERGENCE_WARN_PCT });
   return runKeeperJob({ db, chain, now, log });
 }
 

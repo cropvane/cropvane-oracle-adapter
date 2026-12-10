@@ -21,6 +21,7 @@ describe("loadConfig", () => {
       PORT: 8080,
       LOG_LEVEL: "info",
       REGIONS_FILE: "config/regions.json",
+      DIVERGENCE_WARN_PCT: 25,
       CORS_ORIGINS: [],
     });
   });
@@ -96,5 +97,13 @@ describe("loadConfig", () => {
     const almost = `${Keypair.random().secret().slice(0, -1)}A`;
     const issues = issuesOf({ ...validEnv(), ORACLE_SECRET_KEY: almost });
     expect(issues).not.toContain(almost.slice(1, 20));
+  });
+});
+
+describe("DIVERGENCE_WARN_PCT", () => {
+  it("defaults to 25, accepts custom values, and rejects negative numbers", () => {
+    expect(loadConfig(validEnv()).DIVERGENCE_WARN_PCT).toBe(25);
+    expect(loadConfig({ ...validEnv(), DIVERGENCE_WARN_PCT: "15" }).DIVERGENCE_WARN_PCT).toBe(15);
+    expect(() => loadConfig({ ...validEnv(), DIVERGENCE_WARN_PCT: "-5" })).toThrow("DIVERGENCE_WARN_PCT");
   });
 });

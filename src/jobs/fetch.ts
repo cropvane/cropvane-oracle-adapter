@@ -6,6 +6,7 @@ import { getSubmission, upsertDaily } from "../store.js";
 /** The part of the pino logger the jobs use. */
 export interface JobLog {
   info: (obj: object, msg: string) => void;
+  warn?: (obj: object, msg: string) => void;
   error: (obj: object, msg: string) => void;
 }
 

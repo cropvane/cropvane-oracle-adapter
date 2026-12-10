@@ -27,7 +27,7 @@ async function main(): Promise<void> {
   const scheduler = startScheduler(
     [
       { name: "fetch", everyMs: 24 * HOUR, run: () => runFetchJob({ db, regions, source, now, log }) },
-      { name: "submit", everyMs: HOUR, run: () => runSubmitJob({ db, regions, source, chain, now, log }) },
+      { name: "submit", everyMs: HOUR, run: () => runSubmitJob({ db, regions, source, chain, now, log, divergenceWarnPct: config.DIVERGENCE_WARN_PCT }) },
       { name: "keeper", everyMs: HOUR, run: () => runKeeperJob({ db, chain, now, log }) },
     ],
     log,
