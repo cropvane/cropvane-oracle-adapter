@@ -62,7 +62,7 @@ All responses are JSON. Errors are `{ "error": { "code": "<CODE>", "message": "<
 
 | Route | Returns | M |
 | --- | --- | --- |
-| `GET /health` | `{ status: "ok", version, network }` | M0 |
+| `GET /health` | `{ status: "ok" \| "degraded", version, network, regions: [{ region, last_fetch_at }] }`; `last_fetch_at` is UTC ISO-8601 or `null` if never fetched; returns HTTP 200 with `status: "degraded"` if the database is unreachable | M0 |
 | `GET /regions` | configured regions and seasons | M2 |
 | `GET /readings/:region/:period` | `{ region, period, source, days: [{ date, rainfall_mm_x10 }], complete, total_mm_x10, submission: { tx_hash, observed_at, status } \| null }`; `rainfall_mm_x10` is `null` for a missing day and `total_mm_x10` is `null` until `complete` | M2 |
 | `GET /submissions?status=&limit=&cursor=` | `{ items: [{ region, period, rainfall_mm_x10, observed_at, tx_hash, status, error, created_at }], next_cursor }`, newest first; `status` filters, `limit` is 1 to 100 (default 20), `next_cursor` is an opaque string to pass back as `cursor`, or `null` on the last page | M2 |
