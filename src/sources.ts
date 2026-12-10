@@ -18,8 +18,29 @@ export interface DailyRainfall {
 export type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
+  headers?: { get(name: string): string | null };
   json(): Promise<unknown>;
 }>;
+
+export interface RetryLogger {
+  warn?: (obj: object, msg: string) => void;
+  error?: (obj: object, msg: string) => void;
+}
+
+export interface RetryOptions {
+  /** Maximum total attempts including the initial try (default 4). */
+  maxAttempts?: number;
+  /** Base delay in ms for exponential backoff (default 500). */
+  baseDelayMs?: number;
+  /** Upper bound in ms for computed backoff or Retry-After delay (default 30_000). */
+  maxDelayMs?: number;
+  /** Injectable sleep function so tests stay fast. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Injectable PRNG in [0, 1) for deterministic jitter tests. */
+  random?: () => number;
+  /** Optional logger; final failure is logged once. */
+  log?: RetryLogger;
+}
 
 export class SourceError extends Error {
   constructor(source: DataSource, message: string) {
@@ -28,7 +49,89 @@ export class SourceError extends Error {
   }
 }
 
+class HttpFailure extends Error {
+  readonly error: SourceError;
+  readonly status: number;
+  readonly retryAfterMs: number | undefined;
+
+  constructor(error: SourceError, status: number, retryAfterMs?: number) {
+    super(error.message);
+    this.error = error;
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 const TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_ATTEMPTS = 4;
+const DEFAULT_BASE_DELAY_MS = 500;
+const DEFAULT_MAX_DELAY_MS = 30_000;
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/** Parses an HTTP `Retry-After` header (delta-seconds or HTTP-date) into ms, or undefined. */
+export function parseRetryAfterMs(header: string | null | undefined, nowMs = Date.now()): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Number(trimmed) * 1_000;
+  }
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) {
+    return Math.max(0, dateMs - nowMs);
+  }
+  return undefined;
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status < 600);
+}
+
+/**
+ * Runs `fn` with exponential backoff + jitter on transient failures (timeouts,
+ * network errors, HTTP 429, HTTP 5xx). Never retries other 4xx errors.
+ * Honours `Retry-After` when present and logs final failure once if a logger is provided.
+ */
+export async function withRetry<T>(
+  source: DataSource,
+  fn: () => Promise<T>,
+  options: RetryOptions = {},
+): Promise<T> {
+  const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS);
+  const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
+  const maxDelayMs = options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS;
+  const sleep = options.sleep ?? defaultSleep;
+  const random = options.random ?? Math.random;
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (caught) {
+      const httpFailure = caught instanceof HttpFailure ? caught : undefined;
+      const originalError: unknown = httpFailure ? httpFailure.error : caught;
+      const retryable = httpFailure
+        ? isRetryableStatus(httpFailure.status)
+        : caught instanceof Error && !(caught instanceof SourceError);
+
+      if (!retryable || attempt >= maxAttempts) {
+        const message = originalError instanceof Error ? originalError.message : String(originalError);
+        options.log?.error?.({ source, attempt, err: message }, "weather source request failed");
+        throw originalError;
+      }
+
+      const expDelay = Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));
+      const jittered = Math.round(expDelay * (0.5 + random() * 0.5));
+      const delayMs =
+        httpFailure?.retryAfterMs !== undefined
+          ? Math.min(maxDelayMs, Math.max(0, httpFailure.retryAfterMs))
+          : jittered;
+      await sleep(delayMs);
+    }
+  }
+}
 
 /** Millimetres to tenths of a millimetre, rounded to the nearest integer. */
 export function toMmX10(mm: number): number {
@@ -49,12 +152,28 @@ const NasaPowerResponse = z.object({
   }),
 });
 
-async function getJson(source: DataSource, fetchImpl: Fetch, url: string): Promise<unknown> {
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!response.ok) {
-    throw new SourceError(source, `HTTP ${String(response.status)}`);
-  }
-  return response.json();
+async function getJson(
+  source: DataSource,
+  fetchImpl: Fetch,
+  url: string,
+  retry?: RetryOptions,
+): Promise<unknown> {
+  return withRetry(
+    source,
+    async () => {
+      const response = await fetchImpl(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (!response.ok) {
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get("retry-after"));
+        throw new HttpFailure(
+          new SourceError(source, `HTTP ${String(response.status)}`),
+          response.status,
+          retryAfterMs,
+        );
+      }
+      return response.json();
+    },
+    retry,
+  );
 }
 
 function parse<T>(source: DataSource, schema: z.ZodType<T>, json: unknown): T {
@@ -71,6 +190,7 @@ export async function fetchOpenMeteo(
   start: string,
   end: string,
   fetchImpl: Fetch = fetch,
+  retry?: RetryOptions,
 ): Promise<DailyRainfall[]> {
   const params = new URLSearchParams({
     latitude: String(region.lat),
@@ -84,6 +204,7 @@ export async function fetchOpenMeteo(
     "open-meteo",
     fetchImpl,
     `https://archive-api.open-meteo.com/v1/archive?${params.toString()}`,
+    retry,
   );
   const { daily } = parse("open-meteo", OpenMeteoResponse, json);
   if (daily.time.length !== daily.precipitation_sum.length) {
@@ -101,6 +222,7 @@ export async function fetchNasaPower(
   start: string,
   end: string,
   fetchImpl: Fetch = fetch,
+  retry?: RetryOptions,
 ): Promise<DailyRainfall[]> {
   const params = new URLSearchParams({
     parameters: "PRECTOTCORR",
@@ -115,6 +237,7 @@ export async function fetchNasaPower(
     "nasa-power",
     fetchImpl,
     `https://power.larc.nasa.gov/api/temporal/daily/point?${params.toString()}`,
+    retry,
   );
   const data = parse("nasa-power", NasaPowerResponse, json);
   const fill = data.header.fill_value;
@@ -132,8 +255,9 @@ export function fetchDailyRainfall(
   start: string,
   end: string,
   fetchImpl: Fetch = fetch,
+  retry?: RetryOptions,
 ): Promise<DailyRainfall[]> {
   return source === "open-meteo"
-    ? fetchOpenMeteo(region, start, end, fetchImpl)
-    : fetchNasaPower(region, start, end, fetchImpl);
+    ? fetchOpenMeteo(region, start, end, fetchImpl, retry)
+    : fetchNasaPower(region, start, end, fetchImpl, retry);
 }
