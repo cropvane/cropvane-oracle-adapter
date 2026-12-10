@@ -1,4 +1,4 @@
-import { Keypair } from "@stellar/stellar-sdk";
+import { BASE_FEE, Keypair, Operation, TransactionBuilder, rpc } from "@stellar/stellar-sdk";
 import { basicNodeSigner } from "@stellar/stellar-sdk/contract";
 import type { Config } from "../config.js";
 import { Client as IndexClient } from "./bindings/index.js";
@@ -13,6 +13,17 @@ import { Client as PolicyClient } from "./bindings/policy.js";
 export const IndexErrorCode = { DuplicateReading: 9, AlreadyFinalized: 10 } as const;
 /** Policy contract error codes the keeper reacts to. */
 export const PolicyErrorCode = { SeasonNotEnded: 8, IndexNotFinal: 9, AlreadySettled: 10 } as const;
+
+/** Thrown when simulation of a contract call reports archived ledger entries requiring restore. */
+export class ArchivedEntryError extends Error {
+  readonly policyId: number;
+
+  constructor(policyId: number, message = `policy ${String(policyId)} has archived ledger entries`) {
+    super(message);
+    this.name = "ArchivedEntryError";
+    this.policyId = policyId;
+  }
+}
 
 /** A contract call rejected with the contract's own error code. */
 export class ContractError extends Error {
@@ -60,6 +71,8 @@ export interface Chain {
   getProduct(id: string): Promise<ProductView | null>;
   /** Settles a policy and returns the transaction hash. */
   settle(policyId: number): Promise<string>;
+  /** Restores archived ledger entries for a policy before settling and returns the restore tx hash. */
+  restorePolicy(policyId: number): Promise<string>;
 }
 
 async function call<T>(work: () => Promise<T>): Promise<T> {
@@ -88,6 +101,7 @@ export function stellarChain(config: Config): Chain {
   };
   const index = new IndexClient({ ...common, contractId: config.INDEX_CONTRACT_ID });
   const policy = new PolicyClient({ ...common, contractId: config.POLICY_CONTRACT_ID });
+  const server = new rpc.Server(config.STELLAR_RPC_URL);
 
   return {
     oracle: keypair.publicKey(),
@@ -124,7 +138,34 @@ export function stellarChain(config: Config): Chain {
     settle: (policyId) =>
       call(async () => {
         const tx = await policy.settle({ policy_id: BigInt(policyId) });
+        if (tx.simulation && rpc.Api.isSimulationRestore(tx.simulation)) {
+          throw new ArchivedEntryError(policyId);
+        }
         return hashOf(await tx.signAndSend());
+      }),
+
+    restorePolicy: (policyId) =>
+      call(async () => {
+        const tx = await policy.settle({ policy_id: BigInt(policyId) });
+        if (!tx.simulation || !rpc.Api.isSimulationRestore(tx.simulation)) {
+          throw new Error(`policy ${String(policyId)} does not report a restore preamble`);
+        }
+        const source = await server.getAccount(keypair.publicKey());
+        const restoreTx = new TransactionBuilder(source, {
+          fee: BASE_FEE,
+          networkPassphrase: config.STELLAR_NETWORK_PASSPHRASE,
+        })
+          .setSorobanData(tx.simulation.restorePreamble.transactionData.build())
+          .addOperation(Operation.restoreFootprint({}))
+          .setTimeout(30)
+          .build();
+        const prepared = await server.prepareTransaction(restoreTx);
+        prepared.sign(keypair);
+        const sent = await server.sendTransaction(prepared);
+        if (sent.status === "ERROR") {
+          throw new Error(`restore transaction rejected for policy ${String(policyId)}`);
+        }
+        return sent.hash;
       }),
   };
 }

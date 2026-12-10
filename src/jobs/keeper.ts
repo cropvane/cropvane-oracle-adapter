@@ -1,5 +1,5 @@
 import type { Db } from "../db.js";
-import { type Chain, ContractError, PolicyErrorCode, type ProductView } from "../stellar/chain.js";
+import { ArchivedEntryError, type Chain, ContractError, PolicyErrorCode, type ProductView } from "../stellar/chain.js";
 import { getCursor, saveSettlement, setCursor, type Status } from "../store.js";
 import type { JobLog } from "./fetch.js";
 
@@ -64,8 +64,27 @@ export async function runKeeperJob(deps: KeeperJobDeps): Promise<KeeperRun> {
     if (!finals.has(indexKey)) finals.set(indexKey, await deps.chain.finalized(product.region, product.period));
     if (finals.get(indexKey) === null) return false;
 
+    const settleOnce = async (): Promise<string> => deps.chain.settle(id);
+
     try {
-      const tx_hash = await deps.chain.settle(id);
+      let tx_hash: string;
+      try {
+        tx_hash = await settleOnce();
+      } catch (error) {
+        if (!(error instanceof ArchivedEntryError)) throw error;
+        let restore_tx_hash: string;
+        try {
+          restore_tx_hash = await deps.chain.restorePolicy(id);
+        } catch (restoreError) {
+          const message = restoreError instanceof Error ? restoreError.message : String(restoreError);
+          await saveSettlement(deps.db, { policy_id: id, tx_hash: null, status: "failed", error: message });
+          settled.push({ policy_id: id, status: "failed", error: message });
+          deps.log.error({ policy_id: id, err: message }, "restore archived policy failed");
+          return false;
+        }
+        deps.log.info({ policy_id: id, tx_hash: restore_tx_hash }, "restored archived policy");
+        tx_hash = await settleOnce();
+      }
       await saveSettlement(deps.db, { policy_id: id, tx_hash, status: "confirmed", error: null });
       settled.push({ policy_id: id, status: "confirmed", tx_hash });
       deps.log.info({ policy_id: id, tx_hash }, "settled policy");
