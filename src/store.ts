@@ -212,3 +212,14 @@ export async function listSubmissions(
     next_cursor: more && last ? encodeKey({ created_at: last.page_at, region: last.region, period: last.period }) : null,
   };
 }
+
+/** Latest `fetched_at` (UTC ISO-8601) per region stored in `rainfall_daily`. */
+export async function lastFetchByRegion(db: Db): Promise<Map<string, string>> {
+  const { rows } = await db.query<{ region: string; last_fetch_at: string }>(
+    `SELECT region,
+            to_char(MAX(fetched_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS last_fetch_at
+       FROM rainfall_daily
+      GROUP BY region`,
+  );
+  return new Map(rows.map((row) => [row.region, row.last_fetch_at]));
+}
