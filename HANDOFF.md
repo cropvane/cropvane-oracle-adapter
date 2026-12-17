@@ -22,6 +22,8 @@ Verified on testnet on 2026-12-03: two instances (Open-Meteo with `cropvane-orac
 
 ## Next step
 
+Repo upkeep, spread out so the history grows steadily: security checks (Dependabot, dependency review, ClamAV scan) were added on 2026-12-17. Week of 2026-12-21: add a release workflow and tag `v0.1.0` (branch `chore/release-workflow`). Week of 2026-12-28: add `roadmap.md` (branch `docs/roadmap`). Both branches are prepared locally only.
+
 Host the two instances (open question below) and put their URLs in cropvane-web's configuration. A third instance with a third source (issue #7) lets the index run with quorum 3, which the threat model asks for.
 
 ## Open questions
