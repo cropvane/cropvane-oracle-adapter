@@ -2,6 +2,14 @@
 
 Architecture and product decisions for this repo, newest first. Add an entry whenever a choice is made that the PRD, SPEC or standards do not already settle. Never edit an old entry; if a decision changes, add a new entry that supersedes it.
 
+## 2026-12-24: Explicit single-retry footprint restoration in the keeper
+
+- Status: accepted
+- Context: Persistent Soroban policy entries expire after ~90 days without reads, causing simulation to return a `restorePreamble` (`ExpiredState`). Automatic SDK `restore: true` hides the restore transaction hash from operator logs.
+- Decision: Map `AssembledTransaction.Errors.ExpiredState` to `ArchivedError`, expose `Chain.restore(policyId)` via `restoreFootprint(restorePreamble)`, log `restored archived policy` with its `tx_hash`, and retry once per policy; on restore failure, log `restore failed`, hold the cursor, and continue to subsequent policies.
+- Reason: Operators see every restore transaction explicitly, and one failed restore never blocks other mature policies from settling.
+- Consequences: An archived policy costs one restore transaction before its settle transaction.
+
 ## 2026-12-03: Every instance runs the keeper; one run reads at most 500 policies
 
 - Status: accepted

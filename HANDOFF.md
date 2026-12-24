@@ -2,15 +2,16 @@
 
 The state of this repo for whoever works on it next, human or agent. Rewrite this file at the end of every working session; do not append a diary. Keep it under one screen.
 
-Last updated: 2026-12-04 (M4 Wave-ready session)
+Last updated: 2026-12-24 (Wave #5 archived policy restoration)
 
 ## Status
 
-Current milestone: M2 oracle, done and merged into `main` with M0 (2026-12-04). Wave issues for this repo are #3 to #8; the threat model lives in cropvane-contracts (`docs/THREAT_MODEL.md`). Locally: lint, typecheck, 62 tests (with `TEST_DATABASE_URL`) and build pass.
+Current milestone: M2 oracle, done and merged into `main` with M0 (2026-12-04). Wave issue #5 (keeper archived-policy restoration before settling) implemented and verified locally (`lint`, `typecheck`, `test`, `build`).
 Verified on testnet on 2026-12-03: two instances (Open-Meteo with `cropvane-oracle-1`, NASA POWER with `cropvane-oracle-2`) submitted the 2025 seasons of KE_MACHAK, KE_KITUI and TZ_DODOMA, and all three indexes are final. The keeper settled policy 2 by itself and the farmer received the drought payout. The figures are in the README.
 
 ## Done in the last session
 
+- Added `Chain.restore(policyId)` using `@stellar/stellar-sdk` `AssembledTransaction.restoreFootprint` with the simulation `restorePreamble`, mapped `ExpiredState` to `ArchivedError`, and updated `runKeeperJob` to restore archived policies once before settling while logging restore events and continuing past restore failures (#5).
 - Regions file, both data sources, migrations, the store, the fetch, submit and keeper jobs, a scheduler, `npm run job`.
 - Generated contract bindings with a fix-up for type-only imports; `Chain` interface with a fake for the tests.
 - `/regions`, `/readings`, keyset-paginated `/submissions`, rate limit.
