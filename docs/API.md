@@ -88,7 +88,7 @@ Migrations live in `migrations/` and run with `npm run migrate`.
 | --- | --- | --- |
 | fetch | daily | fetch the previous days' rainfall for every region with an open or recently ended season; idempotent upserts |
 | submit | hourly | for each season that ended, has every day's value and has no confirmed submission: sum the days, call `index.submit_reading(oracle, region, period, total, observed_at)` with `observed_at` the Unix time of the sum minus 60 seconds (see `docs/DECISIONS.md`), record the transaction |
-| keeper | hourly | read policies with `policy.get_policy(id)` from the cursor upward until an id returns nothing; for each unsettled one whose product's season has ended (`policy.get_product`) and whose index is final (`index.finalized`), call `policy.settle(policy_id)`; move the cursor past the leading settled ids |
+| keeper | hourly | read policies with `policy.get_policy(id)` from the cursor upward until an id returns nothing; for each unsettled one whose product's season has ended (`policy.get_product`) and whose index is final (`index.finalized`), restore any archived ledger entries reported during simulation (`RestoreFootprintOp`) and call `policy.settle(policy_id)`; move the cursor past the leading settled ids |
 
 Every job is safe to run twice: submissions are keyed by (region, period) and the contract rejects duplicates with `DuplicateReading`, which the job records as already submitted.
 
@@ -97,7 +97,7 @@ Every job is safe to run twice: submissions are keyed by (region, period) and th
 | Call | Contract | Signed by |
 | --- | --- | --- |
 | `submit_reading` | `index` | this instance's oracle key |
-| `settle` | `policy` | this instance's oracle key (any account may settle) |
+| `settle` | `policy` | this instance's oracle key (any account may settle; restores archived footprint first if needed) |
 | `finalized`, `readings` | `index` | read-only simulation |
 | `get_policy`, `get_product` | `policy` | read-only simulation |
 
