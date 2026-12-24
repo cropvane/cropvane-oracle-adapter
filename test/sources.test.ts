@@ -1,13 +1,18 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type Fetch,
+  type RetryLog,
   SourceError,
   fetchDailyRainfall,
   fetchNasaPower,
   fetchOpenMeteo,
+  parseRetryAfterMs,
   toMmX10,
+  withRetry,
 } from "../src/sources.js";
+
+const fastRetry = { sleep: () => Promise.resolve(), log: () => undefined };
 
 const machakos = { id: "KE_MACHAK", name: "Machakos, Kenya", lat: -1.52, lon: 37.26 };
 
@@ -82,10 +87,10 @@ describe("fetchOpenMeteo", () => {
 
   it("rejects an HTTP error and an unexpected body", async () => {
     await expect(
-      fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", fakeFetch({}, 503)),
+      fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", fakeFetch({}, 503), fastRetry),
     ).rejects.toThrow(new SourceError("open-meteo", "HTTP 503"));
     await expect(
-      fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", fakeFetch({ daily: {} })),
+      fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", fakeFetch({ daily: {} }), fastRetry),
     ).rejects.toThrow(SourceError);
     await expect(
       fetchOpenMeteo(
@@ -140,10 +145,10 @@ describe("fetchNasaPower", () => {
 
   it("rejects an HTTP error and an unexpected body", async () => {
     await expect(
-      fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fakeFetch({}, 429)),
+      fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fakeFetch({}, 429), fastRetry),
     ).rejects.toThrow(new SourceError("nasa-power", "HTTP 429"));
     await expect(
-      fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fakeFetch({ properties: {} })),
+      fetchNasaPower(machakos, "2025-03-01", "2025-05-31", fakeFetch({ properties: {} }), fastRetry),
     ).rejects.toThrow(SourceError);
   });
 });
@@ -154,5 +159,163 @@ describe("fetchDailyRainfall", () => {
     const np = await fetchDailyRainfall("nasa-power", machakos, "2025-03-01", "2025-05-31", fakeFetch(nasaPower));
     expect(total(om)).toBe(2882);
     expect(total(np)).toBe(2460);
+  });
+});
+
+type Step =
+  | { status: number; body?: unknown; retryAfter?: string }
+  | { error: Error };
+
+function scriptedFetch(steps: Step[]): Fetch & { urls: string[] } {
+  const urls: string[] = [];
+  const fn: Fetch = (url) => {
+    const step = steps[Math.min(urls.length, steps.length - 1)];
+    urls.push(url);
+    if (!step || "error" in step) {
+      return Promise.reject(step ? step.error : new Error("no step"));
+    }
+    const headers = {
+      get: (name: string) =>
+        name.toLowerCase() === "retry-after" ? (step.retryAfter ?? null) : null,
+    };
+    return Promise.resolve({
+      ok: step.status < 400,
+      status: step.status,
+      headers,
+      json: () => Promise.resolve(step.body ?? {}),
+    });
+  };
+  return Object.assign(fn, { urls });
+}
+
+function retryHarness() {
+  const sleeps: number[] = [];
+  const logs: { entry: Parameters<RetryLog>[0]; msg: string }[] = [];
+  return {
+    sleeps,
+    logs,
+    sleep: (ms: number) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+    log: ((entry, msg) => {
+      logs.push({ entry, msg });
+    }) satisfies RetryLog,
+  };
+}
+
+describe("retry with backoff", () => {
+  it("returns data when a source fails twice with 503 then succeeds", async () => {
+    const omFetch = scriptedFetch([{ status: 503 }, { status: 503 }, { status: 200, body: openMeteo }]);
+    const h1 = retryHarness();
+    const omDays = await fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", omFetch, {
+      sleep: h1.sleep,
+      log: h1.log,
+      baseDelayMs: 200,
+      random: () => 1,
+    });
+    expect(omFetch.urls).toHaveLength(3);
+    expect(total(omDays)).toBe(2882);
+    expect(h1.sleeps).toEqual([200, 400]);
+    expect(h1.logs).toEqual([]);
+
+    const npFetch = scriptedFetch([{ status: 503 }, { status: 503 }, { status: 200, body: nasaPower }]);
+    const h2 = retryHarness();
+    const npDays = await fetchNasaPower(machakos, "2025-03-01", "2025-05-31", npFetch, {
+      sleep: h2.sleep,
+      log: h2.log,
+      baseDelayMs: 200,
+      random: () => 0,
+    });
+    expect(npFetch.urls).toHaveLength(3);
+    expect(total(npDays)).toBe(2460);
+    expect(h2.sleeps).toEqual([100, 200]);
+    expect(h2.logs).toEqual([]);
+  });
+
+  it("fails at once on HTTP 400 and other non-429 4xx statuses without retrying", async () => {
+    for (const status of [400, 403, 404]) {
+      const f = scriptedFetch([{ status }, { status: 200, body: openMeteo }]);
+      const h = retryHarness();
+      await expect(
+        fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", f, { sleep: h.sleep, log: h.log }),
+      ).rejects.toThrow(new SourceError("open-meteo", `HTTP ${String(status)}`));
+      expect(f.urls).toHaveLength(1);
+      expect(h.sleeps).toEqual([]);
+      expect(h.logs).toHaveLength(1);
+      expect(h.logs[0]?.entry.attempts).toBe(1);
+    }
+  });
+
+  it("retries timeouts and network errors, then rethrows the original error and logs once", async () => {
+    const netErr = new TypeError("fetch failed");
+    const f1 = scriptedFetch([{ error: netErr }, { error: netErr }, { error: netErr }, { error: netErr }]);
+    const h1 = retryHarness();
+    let caught: unknown;
+    try {
+      await fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", f1, {
+        sleep: h1.sleep,
+        log: h1.log,
+        baseDelayMs: 100,
+        maxDelayMs: 300,
+        random: () => 1,
+      });
+    } catch (error: unknown) {
+      caught = error;
+    }
+    expect(caught).toBe(netErr);
+    expect(f1.urls).toHaveLength(4);
+    expect(h1.sleeps).toEqual([100, 200, 300]);
+    expect(h1.logs).toEqual([
+      {
+        entry: { source: "open-meteo", attempts: 4, err: "fetch failed" },
+        msg: "weather source request failed",
+      },
+    ]);
+
+    const timeoutErr = new DOMException("The operation timed out", "TimeoutError");
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const f2 = scriptedFetch([{ error: timeoutErr }, { status: 200, body: nasaPower }]);
+      const days = await fetchDailyRainfall("nasa-power", machakos, "2025-03-01", "2025-05-31", f2, {
+        sleep: () => Promise.resolve(),
+      });
+      expect(total(days)).toBe(2460);
+      expect(spy).not.toHaveBeenCalled();
+
+      const f3 = scriptedFetch([{ error: timeoutErr }]);
+      await expect(
+        fetchNasaPower(machakos, "2025-03-01", "2025-05-31", f3, {
+          sleep: () => Promise.resolve(),
+          maxAttempts: 3,
+        }),
+      ).rejects.toBe(timeoutErr);
+      expect(f3.urls).toHaveLength(3);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("honours Retry-After in seconds and HTTP-date format on 429 and 503", async () => {
+    const fixedNow = Date.parse("2026-12-24T12:00:00Z");
+    expect(parseRetryAfterMs("3", fixedNow)).toBe(3000);
+    expect(parseRetryAfterMs("Wed, 24 Dec 2026 12:00:05 GMT", fixedNow)).toBe(5000);
+    expect(parseRetryAfterMs("not-a-date", fixedNow)).toBeNull();
+
+    const f = scriptedFetch([
+      { status: 429, retryAfter: "4" },
+      { status: 503, retryAfter: "Wed, 24 Dec 2026 12:00:07 GMT" },
+      { status: 200, body: openMeteo },
+    ]);
+    const h = retryHarness();
+    const days = await fetchOpenMeteo(machakos, "2025-03-01", "2025-05-31", f, {
+      sleep: h.sleep,
+      log: h.log,
+      now: () => fixedNow,
+    });
+    expect(total(days)).toBe(2882);
+    expect(h.sleeps).toEqual([4000, 7000]);
+    expect(await withRetry("open-meteo", () => Promise.resolve("ok"), fastRetry)).toBe("ok");
   });
 });
