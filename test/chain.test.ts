@@ -1,5 +1,6 @@
+import { AssembledTransaction } from "@stellar/stellar-sdk/contract";
 import { describe, expect, it } from "vitest";
-import { asContractError, ContractError, IndexErrorCode } from "../src/stellar/chain.js";
+import { ArchivedError, asContractError, ContractError, IndexErrorCode } from "../src/stellar/chain.js";
 
 describe("asContractError", () => {
   it("reads the contract's error code out of a simulation failure", () => {
@@ -11,6 +12,14 @@ describe("asContractError", () => {
     expect(converted).toBeInstanceOf(ContractError);
     expect((converted as ContractError).code).toBe(IndexErrorCode.DuplicateReading);
     expect((converted as ContractError).message).toBe(sdkError.message);
+  });
+
+  it("maps ExpiredState simulation errors to ArchivedError", () => {
+    const expired = new AssembledTransaction.Errors.ExpiredState("You need to restore some contract state");
+    const converted = asContractError(expired);
+
+    expect(converted).toBeInstanceOf(ArchivedError);
+    expect((converted as ArchivedError).message).toBe(expired.message);
   });
 
   it("passes other errors through unchanged", () => {

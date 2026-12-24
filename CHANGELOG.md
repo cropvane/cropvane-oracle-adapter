@@ -6,6 +6,7 @@ All notable changes to this repo are recorded here. The format follows Keep a Ch
 
 ### Added (Wave readiness)
 
+- Keeper archived-policy restoration: when `get_policy` or `settle` simulation reports archived ledger entries (`ExpiredState` / `restorePreamble`), the keeper submits `RestoreFootprintOp` first, logs the restore transaction, and settles the policy (#5).
 - `CORS_ORIGINS`: browser origins allowed to call the API, so cropvane-web can read `GET /readings` from another address. GET and preflight only; none by default.
 
 ### Added (M2 oracle)

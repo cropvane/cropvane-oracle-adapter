@@ -1,5 +1,5 @@
-import { Keypair } from "@stellar/stellar-sdk";
-import { basicNodeSigner } from "@stellar/stellar-sdk/contract";
+import { Keypair, rpc } from "@stellar/stellar-sdk";
+import { AssembledTransaction, basicNodeSigner } from "@stellar/stellar-sdk/contract";
 import type { Config } from "../config.js";
 import { Client as IndexClient } from "./bindings/index.js";
 import { Client as PolicyClient } from "./bindings/policy.js";
@@ -25,8 +25,19 @@ export class ContractError extends Error {
   }
 }
 
-/** Turns an SDK error into a ContractError when it carries `Error(Contract, #N)`. */
+/** A contract call whose simulation reported archived ledger entries. */
+export class ArchivedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ArchivedError";
+  }
+}
+
+/** Turns an SDK error into a ContractError or ArchivedError when applicable. */
 export function asContractError(error: unknown): unknown {
+  if (error instanceof AssembledTransaction.Errors.ExpiredState) {
+    return new ArchivedError(error.message);
+  }
   const message = error instanceof Error ? error.message : String(error);
   const match = /Error\(Contract, #(\d+)\)/.exec(message);
   return match ? new ContractError(Number(match[1]), message) : error;
@@ -58,6 +69,8 @@ export interface Chain {
   finalized(region: string, period: number): Promise<number | null>;
   getPolicy(id: number): Promise<PolicyView | null>;
   getProduct(id: string): Promise<ProductView | null>;
+  /** Restores archived contract entries for a policy and returns the restore tx hash. */
+  restore(policyId: number): Promise<string>;
   /** Settles a policy and returns the transaction hash. */
   settle(policyId: number): Promise<string>;
 }
@@ -119,6 +132,27 @@ export function stellarChain(config: Config): Chain {
         return found
           ? { region: found.region, period: found.period, season_end: Number(found.season_end) }
           : null;
+      }),
+
+    restore: (policyId) =>
+      call(async () => {
+        const settleTx = await policy.settle({ policy_id: BigInt(policyId) });
+        if (settleTx.simulation && rpc.Api.isSimulationRestore(settleTx.simulation)) {
+          const res = await settleTx.restoreFootprint(settleTx.simulation.restorePreamble);
+          if (res.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+            throw new Error(`restore transaction failed with status ${res.status}`);
+          }
+          return res.txHash;
+        }
+        const readTx = await policy.get_policy({ id: BigInt(policyId) });
+        if (readTx.simulation && rpc.Api.isSimulationRestore(readTx.simulation)) {
+          const res = await readTx.restoreFootprint(readTx.simulation.restorePreamble);
+          if (res.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+            throw new Error(`restore transaction failed with status ${res.status}`);
+          }
+          return res.txHash;
+        }
+        throw new Error(`policy ${String(policyId)} has no archived entries to restore`);
       }),
 
     settle: (policyId) =>
