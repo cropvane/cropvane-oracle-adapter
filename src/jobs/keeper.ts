@@ -1,5 +1,12 @@
 import type { Db } from "../db.js";
-import { type Chain, ContractError, PolicyErrorCode, type ProductView } from "../stellar/chain.js";
+import {
+  ArchivedError,
+  type Chain,
+  ContractError,
+  PolicyErrorCode,
+  type PolicyView,
+  type ProductView,
+} from "../stellar/chain.js";
 import { getCursor, saveSettlement, setCursor, type Status } from "../store.js";
 import type { JobLog } from "./fetch.js";
 
@@ -46,10 +53,13 @@ export async function runKeeperJob(deps: KeeperJobDeps): Promise<KeeperRun> {
   let cursor = start;
   let leading = true; // every id from `start` to here is settled
   for (let id = start; id < start + maxPolicies; id++) {
-    const policy = await deps.chain.getPolicy(id);
-    if (!policy) break;
-    let done = policy.settled;
-    if (!done) done = await trySettle(id, policy.product);
+    const policy = await readPolicy(id);
+    if (policy === null) break;
+    let done = false;
+    if (policy !== "restore_failed") {
+      done = policy.settled;
+      if (!done) done = await trySettle(id, policy.product);
+    }
     if (leading && done) cursor = id + 1;
     else leading = false;
   }
@@ -64,22 +74,57 @@ export async function runKeeperJob(deps: KeeperJobDeps): Promise<KeeperRun> {
     if (!finals.has(indexKey)) finals.set(indexKey, await deps.chain.finalized(product.region, product.period));
     if (finals.get(indexKey) === null) return false;
 
+    let tx_hash: string;
     try {
-      const tx_hash = await deps.chain.settle(id);
-      await saveSettlement(deps.db, { policy_id: id, tx_hash, status: "confirmed", error: null });
-      settled.push({ policy_id: id, status: "confirmed", tx_hash });
-      deps.log.info({ policy_id: id, tx_hash }, "settled policy");
+      tx_hash = await deps.chain.settle(id);
+    } catch (error) {
+      if (!(error instanceof ArchivedError)) return recordSettleError(id, error);
+      if (!(await restoreOnce(id))) return false;
+      try {
+        tx_hash = await deps.chain.settle(id);
+      } catch (retryError) {
+        return recordSettleError(id, retryError);
+      }
+    }
+    await saveSettlement(deps.db, { policy_id: id, tx_hash, status: "confirmed", error: null });
+    settled.push({ policy_id: id, status: "confirmed", tx_hash });
+    deps.log.info({ policy_id: id, tx_hash }, "settled policy");
+    return true;
+  }
+
+  async function readPolicy(id: number): Promise<PolicyView | null | "restore_failed"> {
+    try {
+      return await deps.chain.getPolicy(id);
+    } catch (error) {
+      if (!(error instanceof ArchivedError)) throw error;
+      if (!(await restoreOnce(id))) return "restore_failed";
+      return deps.chain.getPolicy(id);
+    }
+  }
+
+  async function restoreOnce(id: number): Promise<boolean> {
+    try {
+      const tx_hash = await deps.chain.restore(id);
+      deps.log.info({ policy_id: id, tx_hash }, "restored archived policy");
       return true;
     } catch (error) {
-      if (error instanceof ContractError && error.code === PolicyErrorCode.AlreadySettled) {
-        await saveSettlement(deps.db, { policy_id: id, tx_hash: null, status: "confirmed", error: "already settled" });
-        return true;
-      }
       const message = error instanceof Error ? error.message : String(error);
       await saveSettlement(deps.db, { policy_id: id, tx_hash: null, status: "failed", error: message });
       settled.push({ policy_id: id, status: "failed", error: message });
-      deps.log.error({ policy_id: id, err: message }, "settle failed");
+      deps.log.error({ policy_id: id, err: message }, "restore failed");
       return false;
     }
+  }
+
+  async function recordSettleError(id: number, error: unknown): Promise<boolean> {
+    if (error instanceof ContractError && error.code === PolicyErrorCode.AlreadySettled) {
+      await saveSettlement(deps.db, { policy_id: id, tx_hash: null, status: "confirmed", error: "already settled" });
+      return true;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    await saveSettlement(deps.db, { policy_id: id, tx_hash: null, status: "failed", error: message });
+    settled.push({ policy_id: id, status: "failed", error: message });
+    deps.log.error({ policy_id: id, err: message }, "settle failed");
+    return false;
   }
 }
