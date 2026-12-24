@@ -2,6 +2,14 @@
 
 Architecture and product decisions for this repo, newest first. Add an entry whenever a choice is made that the PRD, SPEC or standards do not already settle. Never edit an old entry; if a decision changes, add a new entry that supersedes it.
 
+## 2026-12-24: Bounded source retries with equal-jitter backoff and capped Retry-After
+
+- Status: accepted
+- Context: Open-Meteo and NASA POWER occasionally time out or answer 429/5xx, delaying a season's fetch until the next daily tick (issue #3).
+- Decision: `src/sources.ts` retries timeouts, transport errors, HTTP 429 and 5xx up to 4 attempts using equal-jitter exponential backoff (`[0.5, 1.0] * min(10s, 250ms * 2^(attempt-1))`), honours `Retry-After` (seconds or HTTP-date, capped at 60s), never retries other 4xx statuses, and logs once before rethrowing the original error on the final attempt.
+- Reason: keeps retry logic self-contained with injectable `sleep`/`random`/`log` for fast deterministic tests without altering `docs/API.md` or adding dependencies.
+- Consequences: transient upstream blips recover within seconds during a daily fetch run; permanent client errors still fail immediately.
+
 ## 2026-12-03: Every instance runs the keeper; one run reads at most 500 policies
 
 - Status: accepted

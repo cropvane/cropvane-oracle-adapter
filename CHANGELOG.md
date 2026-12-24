@@ -6,6 +6,7 @@ All notable changes to this repo are recorded here. The format follows Keep a Ch
 
 ### Added (Wave readiness)
 
+- Exponential backoff with jitter and `Retry-After` support (`withRetry` in `src/sources.ts`) for Open-Meteo and NASA POWER requests on timeouts, network errors, HTTP 429 and 5xx, failing immediately on non-429 4xx responses.
 - `CORS_ORIGINS`: browser origins allowed to call the API, so cropvane-web can read `GET /readings` from another address. GET and preflight only; none by default.
 
 ### Added (M2 oracle)
